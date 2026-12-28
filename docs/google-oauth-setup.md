@@ -17,7 +17,7 @@ your server. This is a one-time, ~5 minute job per UCSS installation (not per us
 
    | Mode | What happens |
    |------|--------------|
-   | *Testing* | Only listed test users can connect, **and Google expires their refresh tokens after 7 days** — linked accounts will flip to `TOKEN_EXPIRED` weekly. |
+   | *Testing* | Only listed test users can connect, **and Google expires their refresh tokens after 7 days** — every drive has to be connected again each week. |
    | *In production* | Tokens stay valid until revoked. These scopes are non-sensitive, so no Google verification review is required. |
 
 ## 3. Create the credentials
@@ -41,9 +41,10 @@ GOOGLE_CLIENT_SECRET=GOCSPX-...
 docker compose up -d --build     # or: pnpm start
 ```
 
-Open the app → **Connect Google Drive Account**. Repeat for each Google account you want in the pool.
+Open the app → **Add a drive** → **Connect a Google Drive**. Repeat for each Google account you want in the pool.
 
 ## Troubleshooting
 - **`redirect_uri_mismatch`** — the URI in Google Cloud differs from `APP_URL` + `/api/oauth/google/callback` (scheme, port and trailing slash all count).
-- **Account shows `TOKEN_EXPIRED`** — the consent was revoked or the app is still in *Testing*. Click **Reconnect**.
+- **A drive says "Google stopped accepting it"** — the consent was revoked or the app is still in *Testing*. Click **Connect again**.
 - **"No refresh token"** — remove UCSS at <https://myaccount.google.com/permissions> and connect again.
+- **"This connection was started in a different browser"** — open UCSS at exactly the `APP_URL` address (not `127.0.0.1` when it says `localhost`) and press Connect again. Links to Google work only in the browser that asked for them, and only for 10 minutes.

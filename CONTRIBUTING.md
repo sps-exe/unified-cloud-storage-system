@@ -7,8 +7,8 @@ Thank you for your interest in contributing to UCSS! We welcome contributions to
 ## 🛠️ Development Workflow
 
 ### 1. Prerequisites
-- **Node.js** >= 20.x
-- **pnpm** >= 9.x
+- **Node.js** >= 22.x
+- **pnpm** >= 11.x
 - **PostgreSQL** 14+ (or Docker Compose)
 
 ### 2. Local Setup

@@ -34,9 +34,10 @@ const IDLE: UploadState = { running: false, total: 0, finished: 0, name: '', fra
 const short = (email: string) => email.split('@')[0]!;
 export const driveNames = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
 
-export function useUploads({ getAccounts, onChange, maxUploadBytes }: {
+export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
   getAccounts: () => Promise<DriveAccountDetailDto[]>;
   onChange: () => void;
+  tell: (story: Story) => void;
   maxUploadBytes?: number;
 }) {
   const [state, setState] = useState<UploadState>(IDLE);
@@ -80,14 +81,6 @@ export function useUploads({ getAccounts, onChange, maxUploadBytes }: {
       update({ driveId: slot.driveAccountId });
       void getAccounts(); // shows the space now held for this file
 
-      const form = new FormData();
-      // Ids first: if the line breaks halfway, the server already knows which space to give back.
-      form.append('fileId', slot.fileId);
-      form.append('uploadOperationId', slot.uploadOperationId);
-      form.append('displayFilename', name);
-      form.append('file', file);
-      const saved = await uploadWithProgress<FileDto>('/api/files/upload', form, (fraction) => patch({ fraction }), abort.current.signal);
-
       const others = before.filter((a) => a.id !== slot.driveAccountId).slice(0, 3).map((a) => `${short(a.googleEmail)} ${formatBytes(a.usableBytes)}`);
       const room = before.find((a) => a.id === slot.driveAccountId);
       const story: Story = {
@@ -98,6 +91,15 @@ export function useUploads({ getAccounts, onChange, maxUploadBytes }: {
           : `${short(slot.googleEmail)} had the most room: ${formatBytes(room?.usableBytes ?? 0)}.${others.length ? ` The others: ${others.join(', ')}.` : ' It is your only drive so far.'}`,
         without: 'You would open every Google account, compare the free space yourself, and later try to remember which one has the file.',
       };
+      if (queue.current.length === 0) tell({ ...story, tone: 'plain', what: `${current.name} (${formatBytes(file.size)}) is on its way to the ${short(slot.googleEmail)} drive.` });
+
+      const form = new FormData();
+      // Ids first: if the line breaks halfway, the server already knows which space to give back.
+      form.append('fileId', slot.fileId);
+      form.append('uploadOperationId', slot.uploadOperationId);
+      form.append('displayFilename', name);
+      form.append('file', file);
+      const saved = await uploadWithProgress<FileDto>('/api/files/upload', form, (fraction) => patch({ fraction }), abort.current.signal);
       stories.current.set(id, story);
       update({ stage: 'done' });
       return { file: saved, story };

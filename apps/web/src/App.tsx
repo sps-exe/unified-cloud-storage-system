@@ -139,7 +139,7 @@ function DashboardApp() {
 
   const isSample = profile?.isSample ?? false;
   const maxUploadBytes = isSample ? Math.min(25 * 1024 ** 2, config?.maxUploadBytes ?? Infinity) : config?.maxUploadBytes;
-  const uploads = useUploads({ getAccounts: fetchAccounts, onChange: refreshAll, maxUploadBytes });
+  const uploads = useUploads({ getAccounts: fetchAccounts, onChange: refreshAll, tell: setStory, maxUploadBytes });
 
   // Leaving the page would cut the running upload.
   useEffect(() => {
