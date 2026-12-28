@@ -7,7 +7,8 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { GoogleDriveService } from '../services/google-drive.service.js';
 import { AccountsService } from '../services/accounts.service.js';
 import { requireAuth } from '../middleware/index.js';
-import { ForbiddenError, ValidationError } from '../lib/errors.js';
+import { ForbiddenError, UnauthorizedError, ValidationError } from '../lib/errors.js';
+import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
 import { isSampleEmail } from '../lib/sample-drive.js';
 import type { ApiResponse } from '@ucss/shared';
@@ -58,7 +59,7 @@ oauthRouter.get(
 
       // User clicked "Cancel" on Google's consent screen
       if (typeof req.query['error'] === 'string' && !wantsJson) {
-        return toApp(`connect_error=${encodeURIComponent('Google connection was cancelled')}`);
+        return toApp('connect_error=cancelled');
       }
 
       if (typeof code !== 'string' || typeof state !== 'string') {
@@ -84,10 +85,11 @@ oauthRouter.get(
       // Otherwise redirect back to the app (APP_URL, never the Host header, to avoid open redirects)
       toApp(`connected=true&email=${encodeURIComponent(account.googleEmail)}`);
     } catch (error) {
-      // Browser flow: land on the dashboard with a readable message instead of a raw JSON error page
+      // Browser flow: land on the dashboard instead of a raw JSON error page. Only a code goes in the
+      // address, so a crafted link cannot put its own words on the screen.
       if (!req.headers.accept?.includes('application/json')) {
-        const message = error instanceof Error ? error.message : 'Failed to connect Google account';
-        return res.redirect(`${env.APP_URL.replace(/\/$/, '')}/?connect_error=${encodeURIComponent(message)}`);
+        logger.warn({ error }, 'Google connection failed');
+        return res.redirect(`${env.APP_URL.replace(/\/$/, '')}/?connect_error=${error instanceof UnauthorizedError ? 'expired' : 'failed'}`);
       }
       next(error);
     }

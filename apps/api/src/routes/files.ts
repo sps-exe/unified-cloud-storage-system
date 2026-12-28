@@ -30,7 +30,13 @@ export const filesRouter = Router();
 
 // ─── Multer Configuration ───────────────────────────────────────────────────
 // Spooled to disk (not RAM) so large files don't balloon the Node heap.
-const storage = multer.diskStorage({ destination: (_req, _file, cb) => cb(null, uploadTmpDir()) });
+const storage = multer.diskStorage({
+  destination: (req, _file, cb) => {
+    // The ids arrive before the file, so the reservation is kept alive for as long as the bytes travel.
+    req.res!.once('close', UploadService.hold(req.body?.fileId));
+    cb(null, uploadTmpDir());
+  },
+});
 
 export const uploadLimit = (req: Request) => (isSampleEmail(req.user!.email) ? Math.min(SAMPLE_MAX_UPLOAD_BYTES, env.MAX_UPLOAD_BYTES) : env.MAX_UPLOAD_BYTES);
 const tooLarge = (req: Request) =>
@@ -53,11 +59,12 @@ function handleMultipart(req: Request, res: Response, next: NextFunction) {
 // ─── Validation Schemas ─────────────────────────────────────────────────────
 
 // 1000 is what the database holds; a long folder path easily passes 255. Postgres cannot store a zero byte.
-const nameSchema = z.string().max(1000, 'This name is too long (1000 characters at most)').refine((s) => !s.includes('\0'), 'This name has a character that cannot be saved')
-  .refine((s) => !/^\.{1,2}$/.test(s.trim()), 'This name means “this folder” to a computer. Choose another one');
+// Other control characters are dropped: they are invisible, and one of them makes the folder listing unreadable.
+export const nameSchema = z.string().transform((s) => s.replace(/[\x01-\x1f\x7f]/g, '')).pipe(z.string().max(1000, 'This name is too long (1000 characters at most)').refine((s) => !s.includes('\0'), 'This name has a character that cannot be saved')
+  .refine((s) => !/^\.{1,2}$/.test(s.trim()), 'This name means “this folder” to a computer. Choose another one'));
 
 const initiateUploadSchema = z.object({
-  originalFilename: nameSchema.min(1, 'Original filename is required'),
+  originalFilename: nameSchema.pipe(z.string().min(1, 'Original filename is required')),
   displayFilename: nameSchema.optional(),
   fileSizeBytes: z.union([z.string(), z.number()]).transform((val, ctx) => {
     try {
@@ -72,7 +79,7 @@ const initiateUploadSchema = z.object({
       return z.NEVER;
     }
   }),
-  mimeType: z.string().optional(),
+  mimeType: nameSchema.optional(),
   driveAccountId: z.string().uuid().optional(),
 });
 
@@ -80,14 +87,14 @@ const listFilesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
   search: nameSchema.optional(),
-  mimeType: z.string().optional(),
+  mimeType: nameSchema.optional(),
   driveAccountId: z.string().uuid().optional(),
   sortBy: z.enum(['name', 'size', 'createdAt', 'updatedAt']).optional().default('createdAt'),
   sortOrder: z.enum(['asc', 'desc', 'ASC', 'DESC']).optional().default('desc'),
 });
 
 const renameFileSchema = z.object({
-  displayFilename: nameSchema.min(1, 'Display filename cannot be empty'),
+  displayFilename: nameSchema.pipe(z.string().min(1, 'Display filename cannot be empty')),
 });
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -147,7 +154,7 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
 
     const userId = req.user!.id;
     // multer decodes multipart filenames as latin1; recover the UTF-8 name.
-    const originalFilename = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const originalFilename = nameSchema.parse(Buffer.from(file.originalname, 'latin1').toString('utf8'));
     const { fileId, uploadOperationId, displayFilename, driveAccountId } = req.body as Record<string, string | undefined>;
     const uuid = z.string().uuid();
 
@@ -256,6 +263,8 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
     });
 
     const isInline = forceInline || req.query.inline === 'true';
+    // The page may be hosted apart from this server; the token in the link is what guards the file.
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', contentDisposition(isInline ? 'inline' : 'attachment', file.displayFilename));
@@ -280,10 +289,13 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
 /**
  * POST /api/files/:id/cancel
  * Gives back the space of a reservation whose upload will not come. Finished files are untouched.
+ * With ?stop=1 the person pressed Stop, so bytes already received are thrown away too.
  */
 filesRouter.post('/:id/cancel', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
   try {
-    await UploadService.cancelReservation(req.user!.id, req.params.id, 'Cancelled by the browser');
+    const id = String(req.params.id);
+    if (req.query.stop === '1') return void res.json({ ok: true, data: await UploadService.stop(req.user!.id, id) });
+    await UploadService.cancelReservation(req.user!.id, id, 'Cancelled by the browser');
     res.json({ ok: true, data: {} });
   } catch (err) {
     next(err);

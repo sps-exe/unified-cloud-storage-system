@@ -254,8 +254,9 @@ describe('network drive (WebDAV)', () => {
     await put('dup.txt', 'saved');
     expect(await read('dup.txt')).toBe('saved');
     await request(app).delete('/webdav/dup.txt').set(auth());
-    expect(await read('dup.txt')).toBe('older');
-    await request(app).delete('/webdav/dup.txt').set(auth());
+    expect(await read('dup (2).txt')).toBe('older'); // kept, but no longer under the deleted name
+    expect(await names()).toEqual(['dup (2).txt']);
+    await request(app).delete('/webdav/dup%20(2).txt').set(auth());
   });
 });
 

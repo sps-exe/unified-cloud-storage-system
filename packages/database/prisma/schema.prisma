@@ -70,6 +70,8 @@ model User {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email        String   @unique @db.VarChar(255)
   passwordHash String   @map("password_hash") @db.VarChar(255)
+  // Bumped on sign-out, so refresh tokens issued before it stop working
+  tokenVersion Int      @default(0) @map("token_version")
   // Display name — optional, defaults to email prefix on first login
   displayName  String?  @map("display_name") @db.VarChar(100)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()

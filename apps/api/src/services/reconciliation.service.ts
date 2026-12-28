@@ -17,6 +17,7 @@ import { prisma } from '@ucss/database';
 import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.js';
 import { AccountsService } from './accounts.service.js';
 import { env } from '../lib/env.js';
+import { uploadsInProgress } from './upload.service.js';
 import { logger } from '../lib/logger.js';
 
 export interface StuckFileRecord {
@@ -116,6 +117,7 @@ export class ReconciliationService {
         WHERE
           f.is_deleted = FALSE
           AND (${userId}::uuid IS NULL OR f.user_id = ${userId}::uuid)
+          AND NOT (f.id::text = ANY(${uploadsInProgress()}::text[]))
           AND (
             (f.upload_status = 'UPLOADING'::"UploadStatus" AND f.updated_at < NOW() - (${uploadingMinutes}::int || ' minutes')::interval)
             OR

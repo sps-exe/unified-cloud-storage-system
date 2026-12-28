@@ -17,7 +17,6 @@ import {
   ConflictError,
   ForbiddenError,
   UnauthorizedError,
-  NotFoundError,
 } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { isSampleEmail, sampleEmailPattern } from '../lib/sample-drive.js';
@@ -53,7 +52,7 @@ export class AuthService {
   /**
    * Generates a 15-minute access token and a 7-day refresh token.
    */
-  static generateTokens(userId: string, email: string): TokenPair {
+  static generateTokens(userId: string, email: string, version = 0): TokenPair {
     const accessToken = jwt.sign(
       { sub: userId, email },
       env.JWT_ACCESS_SECRET,
@@ -61,7 +60,7 @@ export class AuthService {
     );
 
     const refreshToken = jwt.sign(
-      { sub: userId, email, type: 'refresh' },
+      { sub: userId, email, type: 'refresh', v: version },
       env.JWT_REFRESH_SECRET,
       { expiresIn: (env.JWT_REFRESH_EXPIRES_IN || '7d') as any },
     );
@@ -148,14 +147,15 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase().trim();
 
     const [user] = await prisma.$queryRaw<
-      Array<UserProfile & { password_hash: string }>
+      Array<UserProfile & { password_hash: string; token_version: number }>
     >`
       SELECT 
         id,
         email,
         password_hash,
         display_name AS "displayName",
-        created_at AS "createdAt"
+        created_at AS "createdAt",
+        token_version
       FROM users
       WHERE LOWER(email) = LOWER(${normalizedEmail})
       LIMIT 1
@@ -200,7 +200,7 @@ export class AuthService {
 
     logger.info({ userId: user.id, email: user.email }, 'User logged in successfully');
 
-    const tokens = this.generateTokens(user.id, user.email);
+    const tokens = this.generateTokens(user.id, user.email, user.token_version);
     const userProfile: UserProfile = {
       id: user.id,
       email: user.email,
@@ -225,6 +225,7 @@ export class AuthService {
         sub: string;
         email: string;
         type?: string;
+        v?: number;
       };
 
       if (payload.type !== 'refresh') {
@@ -232,13 +233,14 @@ export class AuthService {
       }
 
       // Verify user still exists in database
-      const [user] = await prisma.$queryRaw<Array<{ id: string; email: string }>>`
-        SELECT id, email FROM users WHERE id = ${payload.sub}::uuid LIMIT 1
+      const [user] = await prisma.$queryRaw<Array<{ id: string; email: string; token_version: number }>>`
+        SELECT id, email, token_version FROM users WHERE id = ${payload.sub}::uuid LIMIT 1
       `;
 
       if (!user) {
         throw new UnauthorizedError('User account associated with token no longer exists');
       }
+      if (user.token_version !== (payload.v ?? 0)) throw new UnauthorizedError('You signed out. Sign in again');
 
       const accessToken = jwt.sign(
         { sub: user.id, email: user.email },
@@ -251,6 +253,19 @@ export class AuthService {
       if (error instanceof AppError) throw error;
       throw new UnauthorizedError('Invalid or expired refresh token');
     }
+  }
+
+  /** Ends every session of this user: refresh tokens issued before now stop working. */
+  static async signOut(refreshToken: unknown): Promise<void> {
+    if (typeof refreshToken !== 'string') return;
+    let payload: { sub: string; type?: string; v?: number };
+    try {
+      payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as typeof payload;
+    } catch {
+      return; // already useless
+    }
+    if (payload.type !== 'refresh') return;
+    await prisma.$executeRaw`UPDATE users SET token_version = token_version + 1 WHERE id = ${payload.sub}::uuid AND token_version = ${payload.v ?? 0}`;
   }
 
   /**
@@ -305,7 +320,7 @@ export class AuthService {
     `;
 
     if (!row) {
-      throw new NotFoundError('User');
+      throw new UnauthorizedError('This account no longer exists');
     }
 
     return {

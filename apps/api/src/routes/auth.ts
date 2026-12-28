@@ -152,7 +152,12 @@ authRouter.post('/refresh', async (req: Request, res: Response, next: NextFuncti
 });
 
 // ─── POST /api/auth/logout ────────────────────────────────────────────────────
-authRouter.post('/logout', (_req: Request, res: Response) => {
+authRouter.post('/logout', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await AuthService.signOut(req.body?.refreshToken ?? req.cookies?.[REFRESH_COOKIE_NAME]);
+  } catch (error) {
+    return next(error);
+  }
   clearRefreshCookie(res);
   const response: ApiResponse<{ message: string }> = {
     ok: true,

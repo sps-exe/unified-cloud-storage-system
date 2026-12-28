@@ -27,9 +27,9 @@ import { FilesService } from '../services/files.service.js';
 import { GoogleDriveService } from '../services/google-drive.service.js';
 import { UploadService } from '../services/upload.service.js';
 import { logger } from '../lib/logger.js';
-import { AppError } from '../lib/errors.js';
+import { AppError, ValidationError } from '../lib/errors.js';
 import { uploadTmpDir } from '../lib/tmp.js';
-import { uploadLimit } from './files.js';
+import { nameSchema, uploadLimit } from './files.js';
 import { verifyAccessToken } from '../middleware/index.js';
 import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
 
@@ -39,11 +39,44 @@ export const webdavRouter = Router();
 
 function escapeXml(unsafe: string): string {
   return unsafe
+    .replace(/[\x00-\x1f\x7f]/g, '') // names saved before these were refused
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+// ─── Helper: Names ──────────────────────────────────────────────────────────
+// The drive is flat. A path from a folder upload ("photos/a.txt") is shown with a look-alike slash,
+// which every file manager accepts, and turned back into the real one when it comes in again.
+const SLASH = '\u2215';
+const toDav = (name: string) => name.replaceAll('/', SLASH);
+const hrefOf = (name: string) => `/webdav/${encodeURIComponent(toDav(name))}`;
+
+/** The stored name a request path means. Refuses what cannot be a name. */
+function davName(encoded: string): string {
+  const raw = decodeURIComponent(encoded);
+  if (raw.includes('\0') || raw.includes('/')) throw new ValidationError('This drive has no folders, and names cannot hold that character');
+  if (!raw) return '';
+  const name = nameSchema.safeParse(raw.replaceAll(SLASH, '/'));
+  if (!name.success) throw new ValidationError(name.error.issues[0]!.message);
+  return name.data;
+}
+
+/**
+ * After the newest file of a name leaves the drive, an older one must not show up in its place:
+ * it would look as if the delete did nothing. Older ones are renamed to "name (2)", never deleted.
+ */
+async function setAsideOlder(userId: string, name: string): Promise<void> {
+  const dot = name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  for (let n = 2, file = await findFile(userId, name); file; file = await findFile(userId, name)) {
+    let next: string;
+    do next = `${stem.slice(0, 990 - ext.length)} (${n++})${ext}`;
+    while (await findFile(userId, next));
+    await FilesService.renameFile(userId, file.id, next);
+  }
 }
 
 // ─── Helper: File Lookup ────────────────────────────────────────────────────
@@ -160,7 +193,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
   try {
     const userId = req.user!.id;
     const depth = req.headers['depth'] || '1';
-    const rawPath = decodeURIComponent(req.path.replace(/^\/+/, ''));
+    const rawPath = davName(req.path.replace(/^\/+/, ''));
 
     // If requesting root folder
     if (!rawPath || rawPath === '') {
@@ -203,11 +236,11 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
         for (const file of files) {
           xml += `
   <D:response>
-    <D:href>/webdav/${encodeURIComponent(file.display_filename)}</D:href>
+    <D:href>${hrefOf(file.display_filename)}</D:href>
     <D:propstat>
       <D:prop>
         <D:resourcetype/>
-        <D:displayname>${escapeXml(file.display_filename)}</D:displayname>
+        <D:displayname>${escapeXml(toDav(file.display_filename))}</D:displayname>
         <D:getcontentlength>${file.size_bytes}</D:getcontentlength>
         <D:getcontenttype>${escapeXml(file.mime_type || 'application/octet-stream')}</D:getcontenttype>
         <D:getlastmodified>${new Date(file.updated_at).toUTCString()}</D:getlastmodified>
@@ -237,11 +270,11 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
     const xml = `<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
   <D:response>
-    <D:href>/webdav/${encodeURIComponent(file.display_filename)}</D:href>
+    <D:href>${hrefOf(file.display_filename)}</D:href>
     <D:propstat>
       <D:prop>
         <D:resourcetype/>
-        <D:displayname>${escapeXml(file.display_filename)}</D:displayname>
+        <D:displayname>${escapeXml(toDav(file.display_filename))}</D:displayname>
         <D:getcontentlength>${file.size_bytes}</D:getcontentlength>
         <D:getcontenttype>${escapeXml(file.mime_type || 'application/octet-stream')}</D:getcontenttype>
         <D:getlastmodified>${new Date(file.updated_at).toUTCString()}</D:getlastmodified>
@@ -267,7 +300,7 @@ webdavRouter.get('*', async (req: Request, res: Response, next: NextFunction) =>
   if (req.method === 'HEAD') return next(); // Express routes HEAD here first; the head handler below answers without streaming
   try {
     const userId = req.user!.id;
-    const rawPath = decodeURIComponent(req.path.replace(/^\/+/, ''));
+    const rawPath = davName(req.path.replace(/^\/+/, ''));
 
     if (!rawPath) {
       res.status(200).json({ ok: true, message: 'UCSS WebDAV Root. Use a WebDAV client to mount.' });
@@ -296,7 +329,7 @@ webdavRouter.get('*', async (req: Request, res: Response, next: NextFunction) =>
 
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', fileRecord.mime_type || 'application/octet-stream');
-    res.setHeader('Content-Disposition', contentDisposition('inline', fileRecord.display_filename));
+    res.setHeader('Content-Disposition', contentDisposition('inline', toDav(fileRecord.display_filename)));
     lockDownContent(res, fileRecord.mime_type);
     if (fileRecord.checksum_sha256) res.setHeader('ETag', `"${fileRecord.checksum_sha256}"`);
     if (range) {
@@ -317,7 +350,7 @@ webdavRouter.get('*', async (req: Request, res: Response, next: NextFunction) =>
 webdavRouter.head('*', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const rawPath = decodeURIComponent(req.path.replace(/^\/+/, ''));
+    const rawPath = davName(req.path.replace(/^\/+/, ''));
 
     if (!rawPath) {
       res.status(200).end(); // the drive itself
@@ -350,10 +383,10 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
   const tmpPath = path.join(uploadTmpDir(), `webdav-${crypto.randomUUID()}`);
   try {
     const userId = req.user!.id;
-    const filename = decodeURIComponent(req.path.replace(/^\/+/, ''));
+    const filename = davName(req.path.replace(/^\/+/, ''));
 
-    if (!filename || filename.includes('/')) {
-      res.status(400).send('Filename missing or nested paths are not supported');
+    if (!filename) {
+      res.status(400).send('Filename missing');
       return;
     }
 
@@ -401,7 +434,7 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
 webdavRouter.delete('*', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const userId = req.user!.id;
-    const filename = decodeURIComponent(req.path.replace(/^\/+/, ''));
+    const filename = davName(req.path.replace(/^\/+/, ''));
 
     if (!filename) {
       res.status(400).send('Filename missing');
@@ -416,6 +449,7 @@ webdavRouter.delete('*', async (req: Request, res: Response, next: NextFunction)
     }
 
     await FilesService.softDeleteFile(userId, file.id);
+    await setAsideOlder(userId, filename);
     res.status(204).end();
   } catch (error) {
     next(error);
@@ -429,7 +463,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
 
   try {
     const userId = req.user!.id;
-    const sourceFilename = decodeURIComponent(req.path.replace(/^\/+/, ''));
+    const sourceFilename = davName(req.path.replace(/^\/+/, ''));
     const destinationHeader = req.headers['destination'];
 
     if (!destinationHeader || typeof destinationHeader !== 'string') {
@@ -438,7 +472,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
     }
 
     const destUrl = new URL(destinationHeader, `http://${req.headers.host || 'localhost'}`);
-    const destFilename = decodeURIComponent(destUrl.pathname.replace(/^\/webdav\/?/, ''));
+    const destFilename = davName(destUrl.pathname.replace(/^\/webdav\/?/, ''));
 
     const file = await findFile(userId, sourceFilename);
 
@@ -447,7 +481,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
 
-    if (!destFilename.trim() || destFilename.includes('/')) {
+    if (!destFilename.trim()) {
       res.status(400).send('Destination must be a file name directly under /webdav/');
       return;
     }
@@ -459,6 +493,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
     }
     await FilesService.renameFile(userId, file.id, destFilename);
     if (clobbered) await FilesService.softDeleteFile(userId, clobbered.id);
+    if (destFilename !== sourceFilename) await setAsideOlder(userId, sourceFilename);
     res.status(clobbered ? 204 : 201).end();
   } catch (error) {
     next(error);
