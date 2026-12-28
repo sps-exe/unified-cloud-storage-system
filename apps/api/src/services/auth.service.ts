@@ -274,16 +274,16 @@ export class AuthService {
         u.email,
         u.display_name AS "displayName",
         u.created_at AS "createdAt",
-        COALESCE(SUM(da.quota_limit_bytes), 0)::text AS "totalQuotaBytes",
-        COALESCE(SUM(da.quota_used_bytes), 0)::text AS "totalUsedBytes",
-        COALESCE(SUM(da.reserved_bytes), 0)::text AS "totalReservedBytes",
+        COALESCE(SUM(da.quota_limit_bytes) FILTER (WHERE da.status = 'ACTIVE'), 0)::text AS "totalQuotaBytes",
+        COALESCE(SUM(da.quota_used_bytes) FILTER (WHERE da.status = 'ACTIVE'), 0)::text AS "totalUsedBytes",
+        COALESCE(SUM(da.reserved_bytes) FILTER (WHERE da.status = 'ACTIVE'), 0)::text AS "totalReservedBytes",
         COALESCE(
           SUM(
             GREATEST(
               0::bigint,
               da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes
             )
-          ),
+          ) FILTER (WHERE da.status = 'ACTIVE'), -- only drives that can take a file count as space
           0
         )::text AS "totalAvailableBytes",
         COUNT(da.id) FILTER (WHERE da.status = 'ACTIVE')::int AS "activeAccountsCount",

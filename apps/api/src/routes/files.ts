@@ -23,7 +23,7 @@ import { GoogleDriveService, isTokenRevokedError } from '../services/google-driv
 import { AppError, ValidationError, NotFoundError } from '../lib/errors.js';
 import { env } from '../lib/env.js';
 import { uploadTmpDir } from '../lib/tmp.js';
-import { contentDisposition, guessMime, parseRange, pipeToResponse } from '../lib/http.js';
+import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
 
 export const filesRouter = Router();
 
@@ -34,11 +34,15 @@ const upload = multer({
   limits: { fileSize: env.MAX_UPLOAD_BYTES },
 });
 
+const tooLarge = () => new AppError(413, 'FILE_TOO_LARGE', `File exceeds the ${Math.floor(env.MAX_UPLOAD_BYTES / 1024 ** 2)} MB upload limit of this server`);
+
 function handleMultipart(req: Request, res: Response, next: NextFunction) {
-  upload.single('file')(req, res, (err) => {
+  upload.single('file')(req, res, async (err) => {
     if (err) {
+      // The reservation ids are sent before the file, so a cut-off upload can give its space back right away.
+      await UploadService.cancelReservation(req.user!.id, req.body?.fileId, 'Upload was cut off').catch(() => undefined);
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-        return next(new AppError(413, 'FILE_TOO_LARGE', `File exceeds the ${Math.floor(env.MAX_UPLOAD_BYTES / 1024 ** 2)} MB upload limit of this server`));
+        return next(tooLarge());
       }
       return next(new AppError(400, 'MULTIPART_ERROR', err.message));
     }
@@ -48,9 +52,12 @@ function handleMultipart(req: Request, res: Response, next: NextFunction) {
 
 // ─── Validation Schemas ─────────────────────────────────────────────────────
 
+// 1000 is what the database holds; a long folder path easily passes 255. Postgres cannot store a zero byte.
+const nameSchema = z.string().max(1000, 'This name is too long (1000 characters at most)').refine((s) => !s.includes('\0'), 'This name has a character that cannot be saved');
+
 const initiateUploadSchema = z.object({
-  originalFilename: z.string().min(1, 'Original filename is required').max(255),
-  displayFilename: z.string().max(255).optional(),
+  originalFilename: nameSchema.min(1, 'Original filename is required'),
+  displayFilename: nameSchema.optional(),
   fileSizeBytes: z.union([z.string(), z.number()]).transform((val, ctx) => {
     try {
       const b = BigInt(val);
@@ -71,7 +78,7 @@ const initiateUploadSchema = z.object({
 const listFilesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
-  search: z.string().optional(),
+  search: nameSchema.optional(),
   mimeType: z.string().optional(),
   driveAccountId: z.string().uuid().optional(),
   sortBy: z.enum(['name', 'size', 'createdAt', 'updatedAt']).optional().default('createdAt'),
@@ -79,7 +86,7 @@ const listFilesQuerySchema = z.object({
 });
 
 const renameFileSchema = z.object({
-  displayFilename: z.string().min(1, 'Display filename cannot be empty').max(255),
+  displayFilename: nameSchema.min(1, 'Display filename cannot be empty'),
 });
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -97,6 +104,7 @@ async function handleAllocate(req: Request, res: Response, next: NextFunction) {
   try {
     const userId = req.user!.id;
     const { originalFilename, displayFilename, fileSizeBytes, mimeType, driveAccountId } = req.body;
+    if (fileSizeBytes > BigInt(env.MAX_UPLOAD_BYTES)) throw tooLarge();
 
     const allocation = await AllocationService.allocateStorage({
       userId,
@@ -147,7 +155,7 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
       filePath: file.path,
       sizeBytes: BigInt(file.size),
       originalFilename,
-      displayFilename: displayFilename || originalFilename,
+      displayFilename: nameSchema.parse(displayFilename || originalFilename),
       mimeType: guessMime(originalFilename, file.mimetype),
       ...(fileId && uploadOperationId
         ? { reservation: { fileId: uuid.parse(fileId), uploadOperationId: uuid.parse(uploadOperationId) } }
@@ -158,7 +166,7 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
 
     res.status(201).json({ ok: true, data: await FilesService.getFile(userId, newFileId) });
   } catch (err) {
-    next(err instanceof z.ZodError ? new ValidationError('Invalid id in upload form') : err);
+    next(err instanceof z.ZodError ? new ValidationError(err.issues[0]?.message ?? 'Invalid upload form') : err);
   } finally {
     if (file) fs.rm(file.path, { force: true }, () => undefined);
   }
@@ -251,6 +259,7 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
     res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', contentDisposition(isInline ? 'inline' : 'attachment', file.displayFilename));
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    lockDownContent(res, file.mimeType);
     if (file.checksumSha256) res.setHeader('ETag', `"${file.checksumSha256}"`);
 
     if (range) {

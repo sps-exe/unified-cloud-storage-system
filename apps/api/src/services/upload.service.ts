@@ -10,7 +10,7 @@ import { pipeline, Transform } from 'node:stream';
 import { prisma } from '@ucss/database';
 import { AllocationService } from './allocation.service.js';
 import { AccountsService } from './accounts.service.js';
-import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.js';
+import { GoogleDriveService, isDriveFullError, isTokenRevokedError } from './google-drive.service.js';
 import { AppError, NotFoundError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 
@@ -28,6 +28,21 @@ export interface StoreFileInput {
 }
 
 export class UploadService {
+  /** Gives back the space held for an upload that will not arrive. Does nothing once the file is being stored. */
+  static async cancelReservation(userId: string, fileId: unknown, reason: string): Promise<void> {
+    if (typeof fileId !== 'string') return;
+    const [row] = await prisma.$queryRaw<Array<{ op: string; drive: string; size: string }>>`
+      SELECT uo.id AS op, f.drive_account_id AS drive, f.size_bytes::text AS size
+      FROM files f JOIN upload_operations uo ON uo.file_id = f.id
+      WHERE f.id = ${fileId}::uuid AND f.user_id = ${userId}::uuid AND f.upload_status = 'PENDING'::"UploadStatus"
+      LIMIT 1;
+    `;
+    if (!row) return;
+    await AllocationService.releaseReservation({
+      fileId, uploadOperationId: row.op, driveAccountId: row.drive, reservedBytesToRelease: BigInt(row.size), errorMessage: reason, errorCode: 'UPLOAD_CUT_OFF',
+    });
+  }
+
   /** Uploads a local file to the best Drive account and returns the new file id. */
   static async storeFromDisk(input: StoreFileInput): Promise<string> {
     const { userId, sizeBytes } = input;
@@ -124,6 +139,8 @@ export class UploadService {
     } catch (error) {
       if (driveFileId && refreshToken) await GoogleDriveService.deleteFile(refreshToken, driveFileId);
       if (isTokenRevokedError(error)) await AccountsService.markTokenExpired(userId, driveAccountId);
+      // Our number was out of date; the fresh one makes the next try pick another drive.
+      if (isDriveFullError(error)) await AccountsService.syncAccount(userId, driveAccountId).catch(() => undefined);
       try {
         await AllocationService.releaseReservation({
           fileId,

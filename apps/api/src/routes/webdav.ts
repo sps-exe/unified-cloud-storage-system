@@ -31,7 +31,7 @@ import { logger } from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 import { uploadTmpDir } from '../lib/tmp.js';
 import { verifyAccessToken } from '../middleware/index.js';
-import { contentDisposition, guessMime, parseRange, pipeToResponse } from '../lib/http.js';
+import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
 
 export const webdavRouter = Router();
 
@@ -297,6 +297,7 @@ webdavRouter.get('*', async (req: Request, res: Response, next: NextFunction) =>
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', fileRecord.mime_type || 'application/octet-stream');
     res.setHeader('Content-Disposition', contentDisposition('inline', fileRecord.display_filename));
+    lockDownContent(res, fileRecord.mime_type);
     if (fileRecord.checksum_sha256) res.setHeader('ETag', `"${fileRecord.checksum_sha256}"`);
     if (range) {
       res.status(206);
@@ -317,6 +318,11 @@ webdavRouter.head('*', async (req: Request, res: Response, next: NextFunction) =
   try {
     const userId = req.user!.id;
     const rawPath = decodeURIComponent(req.path.replace(/^\/+/, ''));
+
+    if (!rawPath) {
+      res.status(200).end(); // the drive itself
+      return;
+    }
 
     const fileRecord = await findFile(userId, rawPath);
 

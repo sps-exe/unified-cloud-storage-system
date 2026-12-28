@@ -41,6 +41,9 @@ async function main() {
     );
   });
 
+  // Node cuts any request off after 5 minutes by default, which kills a big upload on a slow line.
+  server.requestTimeout = 6 * 60 * 60_000;
+
   // ─── Background reconciliation ─────────────────────────────────────────────
   // Recovers stuck uploads, repairs reservation drift and refreshes Drive quotas.
   let reconciling = false;

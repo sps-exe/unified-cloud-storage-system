@@ -265,7 +265,7 @@ export class AccountsService {
     } catch (err) {
       if (isTokenRevokedError(err)) {
         await this.markTokenExpired(userId, accountId);
-        throw new AppError(401, 'TOKEN_EXPIRED', 'Google Drive OAuth token has expired or been revoked. Please reconnect the account.');
+        throw new AppError(409, 'TOKEN_EXPIRED', 'Google Drive OAuth token has expired or been revoked. Please reconnect the account.');
       }
       throw err;
     }

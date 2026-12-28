@@ -149,6 +149,14 @@ export function globalErrorHandler(
     return;
   }
 
+  // Express and its parsers put a 4xx status on errors the client caused (broken JSON, bad %-encoding)
+  const clientStatus = Number((error as { status?: unknown })?.status);
+  if (clientStatus >= 400 && clientStatus < 500) {
+    const body: ApiError = { ok: false, error: { code: 'BAD_REQUEST', message: 'The request could not be read' } };
+    res.status(clientStatus).json(body);
+    return;
+  }
+
   // Unknown errors — log full details server-side, return generic message to client
   logger.error(
     { error, path: req.path, method: req.method },

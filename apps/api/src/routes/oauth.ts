@@ -2,6 +2,7 @@
 // UCSS API — OAuth Routes
 // =============================================================================
 
+import crypto from 'node:crypto';
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { GoogleDriveService } from '../services/google-drive.service.js';
 import { AccountsService } from '../services/accounts.service.js';
@@ -12,6 +13,14 @@ import type { ApiResponse } from '@ucss/shared';
 
 export const oauthRouter = Router();
 
+const NONCE_COOKIE = 'ucss_oauth_nonce';
+const nonceCookie = {
+  httpOnly: true,
+  secure: env.APP_URL.startsWith('https:'),
+  sameSite: 'lax', // Google sends the browser back with a top-level GET, which Lax allows
+  path: '/api/oauth',
+} as const;
+
 // ─── GET /api/oauth/google/connect ───────────────────────────────────────────
 // Generates the Google OAuth authorization URL containing an encrypted state parameter
 oauthRouter.get(
@@ -19,7 +28,9 @@ oauthRouter.get(
   requireAuth,
   (req: Request, res: Response) => {
     const userId = req.user!.id;
-    const url = GoogleDriveService.getAuthorizationUrl(userId);
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const url = GoogleDriveService.getAuthorizationUrl(userId, nonce);
+    res.cookie(NONCE_COOKIE, nonce, { ...nonceCookie, maxAge: 10 * 60 * 1000 });
 
     const response: ApiResponse<{ url: string; authUrl: string }> = {
       ok: true,
@@ -50,8 +61,8 @@ oauthRouter.get(
         throw new ValidationError('Missing authorization code or state parameter');
       }
 
-      // Verify CSRF state and extract userId
-      const { userId } = GoogleDriveService.verifyState(state);
+      const { userId } = GoogleDriveService.verifyState(state, req.cookies?.[NONCE_COOKIE]);
+      res.clearCookie(NONCE_COOKIE, nonceCookie); // one use
 
       // Exchange code and upsert drive account
       const account = await AccountsService.connectAccount(userId, code);

@@ -33,7 +33,7 @@ export class FilesService {
     const page = Math.max(1, query.page || 1);
     const pageSize = Math.min(100, Math.max(1, query.pageSize || 20));
     const offset = (page - 1) * pageSize;
-    const search = query.search?.trim() || null;
+    const search = query.search?.trim().replace(/[\\%_]/g, '\\$&') || null; // % and _ are wildcards in ILIKE
     // "image/" matches the whole family, "application/pdf" is exact; comma-separated for several.
     const mimePatterns = (query.mimeType ?? '')
       .split(',')
@@ -93,8 +93,8 @@ export class FilesService {
         AND (${mimeFilter}::text[] IS NULL OR f.mime_type ILIKE ANY(${mimeFilter}::text[]))
         AND (${driveAccountId}::uuid IS NULL OR f.drive_account_id = ${driveAccountId}::uuid)
       ORDER BY 
-        CASE WHEN ${sqlSortColumn} = 'display_filename' AND ${sortOrder} = 'ASC'  THEN f.display_filename END ASC,
-        CASE WHEN ${sqlSortColumn} = 'display_filename' AND ${sortOrder} = 'DESC' THEN f.display_filename END DESC,
+        CASE WHEN ${sqlSortColumn} = 'display_filename' AND ${sortOrder} = 'ASC'  THEN LOWER(f.display_filename) END ASC,
+        CASE WHEN ${sqlSortColumn} = 'display_filename' AND ${sortOrder} = 'DESC' THEN LOWER(f.display_filename) END DESC,
         CASE WHEN ${sqlSortColumn} = 'size_bytes'       AND ${sortOrder} = 'ASC'  THEN f.size_bytes END ASC,
         CASE WHEN ${sqlSortColumn} = 'size_bytes'       AND ${sortOrder} = 'DESC' THEN f.size_bytes END DESC,
         CASE WHEN ${sqlSortColumn} = 'created_at'       AND ${sortOrder} = 'ASC'  THEN f.created_at END ASC,
@@ -307,20 +307,21 @@ export class FilesService {
       ? await GoogleDriveService.deleteFile(file.encrypted_refresh_token, file.drive_file_id!)
       : true;
 
-    await prisma.$transaction([
-      prisma.$executeRaw`
+    await prisma.$transaction(async (tx) => {
+      const first = await tx.$executeRaw`
         UPDATE files
         SET is_deleted = TRUE, deleted_at = NOW(), updated_at = NOW()
-        WHERE id = ${fileId}::uuid;
-      `,
+        WHERE id = ${fileId}::uuid AND is_deleted = FALSE;
+      `;
+      if (first === 0) return; // a second delete at the same moment must not free the space twice
       // Quota is re-synced from Google periodically; this keeps it right in between.
-      prisma.$executeRaw`
+      await tx.$executeRaw`
         UPDATE drive_accounts
         SET quota_used_bytes = GREATEST(0::bigint, quota_used_bytes - ${hasBytes && driveDeleted ? BigInt(file.size_bytes) : 0n}::bigint),
             updated_at = NOW()
         WHERE id = ${file.drive_account_id}::uuid;
-      `,
-      prisma.$executeRaw`
+      `;
+      await tx.$executeRaw`
         INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, metadata, created_at)
         VALUES (
           gen_random_uuid(),
@@ -335,8 +336,8 @@ export class FilesService {
           })}::json,
           NOW()
         );
-      `,
-    ]);
+      `;
+    });
 
     logger.info({ fileId, userId, driveDeleted }, 'File deleted');
     return {

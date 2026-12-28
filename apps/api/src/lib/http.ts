@@ -42,6 +42,14 @@ export function contentDisposition(type: 'inline' | 'attachment', filename: stri
   return `${type}; filename="${ascii}"; filename*=UTF-8''${utf8}`;
 }
 
+/**
+ * Stops an uploaded web page or SVG from running scripts with the viewer's UCSS login when its link is opened.
+ * Left off PDFs: browsers refuse to show a sandboxed PDF, and nosniff already keeps them PDFs.
+ */
+export function lockDownContent(res: Response, mimeType: string): void {
+  if (mimeType !== 'application/pdf') res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; img-src data:; media-src 'self'; style-src 'unsafe-inline'");
+}
+
 /** Pipes a Drive stream to the response and tears both down if either side dies. */
 export function pipeToResponse(source: Readable, res: Response): void {
   source.on('error', (error) => {
