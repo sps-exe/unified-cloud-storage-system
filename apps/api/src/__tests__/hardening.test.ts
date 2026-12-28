@@ -176,6 +176,19 @@ describe('when things go wrong', () => {
     server.close();
   });
 
+  it('lets only the owner cancel a reservation, and never a finished file', async () => {
+    const [a, b] = [await signUp(), await signUp()];
+    const d = await addDrive(a.id, 15 * GB);
+    const held = (await request(app).post('/api/files/allocate').set(as(a)).send({ originalFilename: 'r', fileSizeBytes: 500 })).body.data.fileId;
+    await request(app).post(`/api/files/${held}/cancel`).set(as(b));
+    expect((await quota(d)).reserved).toBe('500');
+    await request(app).post(`/api/files/${held}/cancel`).set(as(a)).expect(200);
+    expect((await quota(d)).reserved).toBe('0');
+    const done = (await upload(a, 'xyz', 'done.txt')).body.data.id;
+    await request(app).post(`/api/files/${done}/cancel`).set(as(a)).expect(200);
+    expect((await request(app).get(`/api/files/${done}`).set(as(a))).body.data.uploadStatus).toBe('COMPLETED');
+  });
+
   it('does not sign people out (401) because Google refused a drive', async () => {
     const u = await signUp();
     const d = await addDrive(u.id, 15 * GB);

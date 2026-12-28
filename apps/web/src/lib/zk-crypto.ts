@@ -20,6 +20,7 @@ const IV_LENGTH_BYTES = 12;
  * Derives an AES-GCM 256-bit CryptoKey from a user passphrase and salt using PBKDF2.
  */
 async function deriveEncryptionKey(passphrase: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
+  if (!window.crypto.subtle) throw new Error('Browsers only allow locking and unlocking on a secure (https) address.');
   const enc = new TextEncoder();
   const keyMaterial = await window.crypto.subtle.importKey(
     'raw',
@@ -114,7 +115,7 @@ export async function decryptFileClientSide(
   const magic = dec.decode(bytes.slice(0, 16));
   const iterations = PBKDF2_ITERATIONS[magic];
   if (!iterations) {
-    throw new Error('File is not a valid UCSS Zero-Knowledge encrypted vault container');
+    throw new Error('This file was not locked by UCSS, so it cannot be unlocked here.');
   }
 
   const salt = bytes.slice(16, 16 + SALT_LENGTH_BYTES);
@@ -134,6 +135,6 @@ export async function decryptFileClientSide(
     );
     return new Uint8Array(decrypted);
   } catch {
-    throw new Error('Decryption failed: Incorrect password or corrupted ciphertext');
+    throw new Error('That passphrase does not open this file. Check capitals and spaces, then try again.');
   }
 }

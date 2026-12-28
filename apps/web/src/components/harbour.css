@@ -1,0 +1,63 @@
+/* The harbour. Everything that moves uses transform or opacity only. */
+.harbour { position: relative; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: #ffc21a; }
+.harbour::-webkit-scrollbar { display: none; }
+.harbour .scene { position: relative; height: 100%; min-width: 100%; overflow: hidden; }
+.harbour .sun { position: absolute; border-radius: 50%; background: #ffdb70; }
+.harbour .city { position: absolute; left: 0; width: 100%; color: #f0a900; }
+
+.harbour .rail { position: absolute; left: 0; right: 0; height: 14px; background: #f0451e; border-top: 3px solid #101b3a; }
+.harbour .leg { position: absolute; width: 14px; background: #f0451e; }
+.harbour .brace { position: absolute; background: #c42f0c; }
+
+.harbour .trolley { position: absolute; top: 0; left: 0; width: 0; height: 100%; will-change: transform; z-index: 6; pointer-events: none; }
+.harbour .cab { position: absolute; left: -26px; width: 52px; height: 18px; background: #101b3a; border-radius: 3px; }
+.harbour .cab::before, .harbour .cab::after { content: ''; position: absolute; top: -9px; width: 12px; height: 12px; border-radius: 50%; background: #101b3a; border: 3px solid #fff; }
+.harbour .cab::before { left: 4px; } .harbour .cab::after { right: 4px; }
+.harbour .well { position: absolute; left: -110px; width: 220px; bottom: 0; overflow: hidden; }
+.harbour .hoist { position: absolute; left: 110px; top: 0; width: 0; will-change: transform; }
+.harbour .swing { position: absolute; left: 0; top: 0; width: 0; transform-origin: 0 -120px; will-change: transform; }
+.harbour .cable { position: absolute; bottom: 0; width: 2px; height: 600px; background: #101b3a; }
+.harbour .spreader { position: absolute; top: 0; left: -28px; width: 56px; height: 8px; background: #101b3a; border-radius: 2px; }
+
+.box { position: absolute; height: 34px; border-radius: 3px; border: 2px solid #101b3a; color: #101b3a; background-image: repeating-linear-gradient(90deg, rgb(16 27 58 / 0.16) 0 2px, transparent 2px 9px); display: flex; align-items: center; justify-content: center; padding: 0 5px; }
+.box span { font-stretch: 76%; font-weight: 700; font-size: 12px; word-spacing: 0.1em; line-height: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: #fff; padding: 2px 4px; border-radius: 2px; }
+.box.drop { animation: box-drop 380ms cubic-bezier(0.3, 0, 0.6, 1.3); }
+@keyframes box-drop { from { transform: translateY(-46px); opacity: 0; } }
+
+.harbour .quay { position: absolute; left: 0; bottom: 0; background: #e6ecf5; border-top: 6px solid #101b3a; z-index: 3; }
+
+.harbour .ship { position: absolute; z-index: 2; text-align: left; border-radius: 6px; }
+.harbour .ship:focus-visible { outline-color: #fff; box-shadow: 0 0 0 6px #101b3a; }
+.harbour .bob { position: absolute; inset: 0; animation: bob 5s ease-in-out infinite alternate; }
+@keyframes bob { from { transform: translateY(-1.5px) rotate(-0.25deg); } to { transform: translateY(2px) rotate(0.25deg); } }
+.harbour .dip { position: absolute; inset: 0; }
+.harbour .dip.hit { animation: dip 900ms cubic-bezier(0.3, 0.7, 0.3, 1); }
+@keyframes dip { 20% { transform: translateY(9px) rotate(0.6deg); } 50% { transform: translateY(-3px) rotate(-0.4deg); } 75% { transform: translateY(2px); } }
+.harbour .hold { position: absolute; display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(4, 1fr); direction: ltr; border: 2px solid #101b3a; border-top: 0; background: #ffe08a; }
+.harbour .cell { border: 1px solid transparent; }
+.harbour .cell.on { border-color: #101b3a; }
+.harbour .cell.pop { animation: pop 420ms cubic-bezier(0.3, 1.6, 0.5, 1); }
+@keyframes pop { from { transform: translateY(-14px) scale(0.6); opacity: 0; } }
+.harbour .cell.other { background: #8c98b5; }
+.harbour .cell.held { background: repeating-linear-gradient(135deg, #f0451e 0 3px, #fff 3px 6px); border-color: #101b3a; animation: held 900ms steps(2, jump-none) infinite; }
+@keyframes held { from { opacity: 1; } to { opacity: 0.45; } }
+.harbour .loadline { position: absolute; border-top: 3px dashed #c42f0c; }
+.harbour .hull { position: absolute; left: 0; width: 100%; overflow: visible; }
+.harbour .bridge { position: absolute; background: #fff; border: 2px solid #101b3a; }
+.harbour .bridge i { position: absolute; left: 14%; right: 14%; height: 7px; background: #1647c4; }
+.harbour .flag { position: absolute; z-index: 4; transform-origin: 0 100%; transition: transform 520ms cubic-bezier(0.3, 1.5, 0.5, 1), opacity 200ms; }
+.harbour .flag.down { transform: translateY(40px); opacity: 0; }
+.harbour .flag b { position: absolute; left: 0; top: 0; background: #f0451e; color: #101b3a; font-stretch: 72%; font-size: 13px; line-height: 1; font-weight: 800; padding: 6px 14px 6px 8px; white-space: nowrap; clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 50%, 100% 100%, 0 100%); }
+.harbour .flag::before { content: ''; position: absolute; left: -3px; top: 0; width: 3px; height: 100%; background: #101b3a; }
+.harbour .ship.dark .bob { animation: none; transform: rotate(-3deg) translateY(6px); }
+.harbour .plate { position: absolute; pointer-events: none; color: #fff; text-align: center; font-size: 14px; line-height: 1.25; z-index: 5; }
+.harbour .plate strong { display: block; font-stretch: 74%; font-weight: 800; font-size: 26px; line-height: 1.05; white-space: nowrap; }
+.harbour .plate span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.harbour .water { position: absolute; left: 0; right: 0; bottom: 0; background: #0d318f; }
+.harbour .front { z-index: 4; background: #1647c4; }
+.harbour .wave { position: absolute; left: 0; top: -9px; height: 10px; width: calc(100% + 80px); background-repeat: repeat-x; background-size: 40px 10px; animation: drift 3.2s linear infinite; }
+.harbour .back .wave { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 10V5q10-9 20 0t20 0v5z' fill='%230d318f'/%3E%3C/svg%3E"); animation-duration: 5s; animation-direction: reverse; }
+.harbour .front .wave { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 10V5q10-9 20 0t20 0v5z' fill='%231647c4'/%3E%3C/svg%3E"); }
+@keyframes drift { to { transform: translateX(-40px); } }
+.harbour .paused, .harbour .paused * { animation-play-state: paused !important; }

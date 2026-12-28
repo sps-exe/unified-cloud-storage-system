@@ -15,10 +15,12 @@ import type { ApiResponse } from '@ucss/shared';
 export const oauthRouter = Router();
 
 const NONCE_COOKIE = 'ucss_oauth_nonce';
+const https = env.APP_URL.startsWith('https:');
 const nonceCookie = {
   httpOnly: true,
-  secure: env.APP_URL.startsWith('https:'),
-  sameSite: 'lax', // Google sends the browser back with a top-level GET, which Lax allows
+  secure: https,
+  // Only ever compared with the encrypted state, so sending it along is harmless; "none" lets the UI live on another host.
+  sameSite: https ? 'none' : 'lax',
   path: '/api/oauth',
 } as const;
 

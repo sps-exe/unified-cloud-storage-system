@@ -53,7 +53,8 @@ function handleMultipart(req: Request, res: Response, next: NextFunction) {
 // ─── Validation Schemas ─────────────────────────────────────────────────────
 
 // 1000 is what the database holds; a long folder path easily passes 255. Postgres cannot store a zero byte.
-const nameSchema = z.string().max(1000, 'This name is too long (1000 characters at most)').refine((s) => !s.includes('\0'), 'This name has a character that cannot be saved');
+const nameSchema = z.string().max(1000, 'This name is too long (1000 characters at most)').refine((s) => !s.includes('\0'), 'This name has a character that cannot be saved')
+  .refine((s) => !/^\.{1,2}$/.test(s.trim()), 'This name means “this folder” to a computer. Choose another one');
 
 const initiateUploadSchema = z.object({
   originalFilename: nameSchema.min(1, 'Original filename is required'),
@@ -275,6 +276,19 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
     next(err);
   }
 }
+
+/**
+ * POST /api/files/:id/cancel
+ * Gives back the space of a reservation whose upload will not come. Finished files are untouched.
+ */
+filesRouter.post('/:id/cancel', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await UploadService.cancelReservation(req.user!.id, req.params.id, 'Cancelled by the browser');
+    res.json({ ok: true, data: {} });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * POST /api/files/:id/link

@@ -1,454 +1,156 @@
 // =============================================================================
-// UCSS Web — Interactive File Preview & Media Player Modal
-// =============================================================================
-// Features:
-//   - Inline HTTP 206 Range video streaming with seek controls
-//   - Audio playback player
-//   - High-resolution image zoom viewer
-//   - PDF document reader
-//   - Formatted code/text viewer with line numbers and copy
-//   - In-memory Zero-Knowledge AES-256-GCM client-side decryption
+// UCSS Web — Preview: video and audio with seeking, images, PDF, text and code,
+// and locked files, which are opened in this browser only.
 // =============================================================================
 
-import React, { useState, useEffect } from 'react';
-import {
-  X,
-  Download,
-  Lock,
-  Key,
-  Copy,
-  Check,
-  FileText,
-  FileImage,
-  FileVideo,
-  FileAudio,
-  File as FileGeneric,
-  HardDrive,
-  AlertCircle,
-  RefreshCw,
-} from './icons';
-import { api } from '../lib/api';
+import React, { useEffect, useState } from 'react';
+import { Download, Key, Copy, Check, RefreshCw } from './icons';
+import { api, copyText, formatBytes } from '../lib/api';
+import { kindOf } from '../lib/kinds';
 import { useToast } from './Toast';
+import { Problem, Sheet } from './Sheet';
 import { decryptFileClientSide } from '../lib/zk-crypto';
-
-export interface FileItem {
-  id: string;
-  originalFilename: string;
-  displayFilename: string;
-  mimeType: string;
-  sizeBytes: string;
-  checksumSha256: string | null;
-  driveAccountEmail: string;
-  createdAt: string;
-  uploadStatus: string;
-}
-
-interface FilePreviewModalProps {
-  file: FileItem;
-  onClose: () => void;
-}
+import type { FileDto } from '@ucss/shared';
 
 const TEXT_PREVIEW_BYTES = 1024 * 1024;
+const TEXT_NAMES = /\.(txt|md|json|js|ts|tsx|jsx|py|html|css|yaml|yml|sql|sh|env|csv|log|xml)$/i;
 
-export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClose }) => {
+const MIME_BY_NAME: Array<[RegExp, string]> = [
+  [/\.svg$/i, 'image/svg+xml'], [/\.jpe?g$/i, 'image/jpeg'], [/\.(png|gif|webp)$/i, 'image/png'], [/\.(mp4|webm|mov)$/i, 'video/mp4'],
+  [/\.wav$/i, 'audio/wav'], [/\.(mp3|ogg|m4a)$/i, 'audio/mpeg'], [/\.pdf$/i, 'application/pdf'], [TEXT_NAMES, 'text/plain'],
+];
+
+type View = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'none';
+function viewOf(name: string, mime: string): View {
+  if (mime.startsWith('image/')) return 'image';
+  if (mime.startsWith('video/')) return 'video';
+  if (mime.startsWith('audio/')) return 'audio';
+  if (mime === 'application/pdf' || /\.pdf$/i.test(name)) return 'pdf';
+  // "/xml" but not Office files, whose types contain "openxmlformats"
+  if (mime.startsWith('text/') || /json|javascript|typescript|[/+]xml$/.test(mime) || TEXT_NAMES.test(name)) return 'text';
+  return 'none';
+}
+
+export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void }> = ({ file, onClose }) => {
   const toast = useToast();
-  const [streamUrl, setStreamUrl] = useState<string | undefined>();
-  const [textContent, setTextContent] = useState<string | null>(null);
-  const [loadingText, setLoadingText] = useState(false);
-  const [textError, setTextError] = useState<string | null>(null);
-  const [copiedSha, setCopiedSha] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
-
-  // Zero-Knowledge Decryption States
-  const isEncrypted = file.displayFilename.endsWith('.enc');
+  const locked = file.displayFilename.endsWith('.enc');
+  const [opened, setOpened] = useState<{ url: string; name: string; mime: string } | null>(null);
+  const [streamUrl, setStreamUrl] = useState<string>();
+  const [text, setText] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [passphrase, setPassphrase] = useState('');
-  const [decrypting, setDecrypting] = useState(false);
-  const [decryptionError, setDecryptionError] = useState<string | null>(null);
-  const [decryptedBlobUrl, setDecryptedBlobUrl] = useState<string | null>(null);
-  const [decryptedMimeType, setDecryptedMimeType] = useState<string>('application/octet-stream');
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState('');
 
-  const isImage = file.mimeType.startsWith('image/');
-  const isVideo = file.mimeType.startsWith('video/');
-  const isAudio = file.mimeType.startsWith('audio/');
-  const isPdf = file.mimeType === 'application/pdf' || file.displayFilename.toLowerCase().endsWith('.pdf');
-  const isTextOrCode = !isImage && (
-    file.mimeType.startsWith('text/') ||
-    file.mimeType.includes('json') ||
-    file.mimeType.includes('javascript') ||
-    file.mimeType.includes('typescript') ||
-    /[/+]xml$/.test(file.mimeType) || // not Office files, whose types contain "openxmlformats"
-    /\.(txt|md|json|js|ts|tsx|jsx|py|html|css|yaml|yml|sql|sh|env)$/i.test(file.displayFilename)
-  );
-  const isTextCut = isTextOrCode && !isEncrypted && Number(file.sizeBytes) > TEXT_PREVIEW_BYTES;
+  const name = opened?.name ?? file.displayFilename;
+  const mime = opened?.mime ?? file.mimeType;
+  const view: View = locked && !opened ? 'none' : viewOf(name, mime);
+  const url = opened?.url ?? streamUrl;
+  const cut = !locked && view === 'text' && Number(file.sizeBytes) > TEXT_PREVIEW_BYTES;
 
   useEffect(() => {
-    if (isEncrypted) return;
+    if (locked || view === 'none') return;
     let current = true;
-    api.fileUrl(file.id, 'stream')
-      .then((url) => current && setStreamUrl(url))
-      .catch((err) => {
-        if (!current) return;
-        setTextError('Failed to load preview: ' + err.message);
-        toast.error('Failed to load preview: ' + err.message);
-      });
+    api.fileUrl(file.id, 'stream').then((u) => current && setStreamUrl(u)).catch((err) => current && setError(err.message));
     return () => { current = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [file.id, isEncrypted]);
+  }, [file.id, locked, view]);
 
-  // Fetch text file contents
   useEffect(() => {
-    if (isTextOrCode && !isEncrypted && streamUrl) {
-      setLoadingText(true);
-      setTextError(null);
-      fetch(streamUrl, isTextCut ? { headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } } : undefined)
-        .then((res) => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.text();
-        })
-        .then((text) => {
-          setTextContent(text);
-          setLoadingText(false);
-        })
-        .catch((err) => {
-          setTextError('Failed to load text preview: ' + err.message);
-          setLoadingText(false);
-        });
-    }
-  }, [file.id, isTextOrCode, isEncrypted, isTextCut, streamUrl]);
+    if (view !== 'text' || !url || opened) return; // unlocked text is already here
+    let current = true;
+    fetch(url, cut ? { headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } } : undefined)
+      .then(async (res) => {
+        if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message ?? `The drive did not answer (${res.status}).`);
+        return res.text();
+      })
+      .then((t) => current && setText(t))
+      .catch((err) => current && setError(err.message));
+    return () => { current = false; };
+  }, [view, url, cut, opened]);
 
-  // Clean up decrypted blob URL
-  useEffect(() => {
-    return () => {
-      if (decryptedBlobUrl) {
-        window.URL.revokeObjectURL(decryptedBlobUrl);
-      }
-    };
-  }, [decryptedBlobUrl]);
+  useEffect(() => () => { if (opened) URL.revokeObjectURL(opened.url); }, [opened]);
 
-  const copyToClipboard = (text: string, type: 'sha' | 'code') => {
-    navigator.clipboard.writeText(text);
-    if (type === 'sha') {
-      setCopiedSha(true);
-      setTimeout(() => setCopiedSha(false), 2000);
-    } else {
-      setCopiedCode(true);
-      setTimeout(() => setCopiedCode(false), 2000);
-    }
+  // Media elements only say "it failed"; ask the server for the reason.
+  const explain = () => {
+    if (!url || opened) return setError('This browser cannot show this file. Download it to open it with another program.');
+    fetch(url, { headers: { Range: 'bytes=0-0' } })
+      .then(async (res) => setError(res.ok ? 'This browser cannot show this file. Download it to open it with another program.' : (await res.json()).error.message))
+      .catch(() => setError('The drive did not answer. Try again in a moment.'));
   };
 
-  const handleDownloadOriginal = () => {
-    api.download(file.id).catch((err) => toast.error('Download failed: ' + err.message));
-  };
-
-  const handleDecrypt = async (e: React.FormEvent) => {
+  const unlock = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!passphrase.trim()) return;
-
-    setDecrypting(true);
-    setDecryptionError(null);
-
+    setBusy(true);
+    setError(null);
     try {
       const res = await fetch(await api.fileUrl(file.id, 'download'));
-      if (!res.ok) throw new Error('Failed to download encrypted container');
-
-      const encryptedBuffer = await res.arrayBuffer();
-      const decryptedBytes = await decryptFileClientSide(encryptedBuffer, passphrase.trim());
-
-      // Attempt to guess mime type from base filename
-      const baseName = file.displayFilename.replace(/\.enc$/, '');
-      let mime = 'application/octet-stream';
-      if (/\.svg$/i.test(baseName)) mime = 'image/svg+xml';
-      else if (/\.(png|jpe?g|gif|webp)$/i.test(baseName)) mime = 'image/png';
-      else if (/\.(mp4|webm|mov)$/i.test(baseName)) mime = 'video/mp4';
-      else if (/\.(mp3|wav|ogg)$/i.test(baseName)) mime = 'audio/mpeg';
-      else if (/\.pdf$/i.test(baseName)) mime = 'application/pdf';
-      else if (/\.(txt|json|md|py|js|ts)$/i.test(baseName)) mime = 'text/plain';
-
-      const blob = new Blob([decryptedBytes as unknown as BlobPart], { type: mime });
-      const url = window.URL.createObjectURL(blob);
-
-      setDecryptedMimeType(mime);
-      setDecryptedBlobUrl(url);
-
-      if (mime.startsWith('text/')) {
-        const dec = new TextDecoder();
-        setTextContent(dec.decode(decryptedBytes));
-      }
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error?.message ?? 'The locked file could not be fetched.');
+      const bytes = await decryptFileClientSide(await res.arrayBuffer(), passphrase.trim());
+      const plain = file.displayFilename.replace(/\.enc$/, '');
+      const type = MIME_BY_NAME.find(([re]) => re.test(plain))?.[1] ?? 'application/octet-stream';
+      if (viewOf(plain, type) === 'text') setText(new TextDecoder().decode(bytes));
+      setOpened({ url: URL.createObjectURL(new Blob([bytes as unknown as BlobPart], { type })), name: plain, mime: type });
     } catch (err) {
-      setDecryptionError(err instanceof Error ? err.message : 'Decryption failed');
+      setError(err instanceof Error ? err.message : 'It could not be unlocked');
     } finally {
-      setDecrypting(false);
+      setBusy(false);
     }
   };
+  const copy = async (what: string) => { if (await copyText(what)) { setCopied(what); setTimeout(() => setCopied(''), 2000); } };
 
-  const formatBytes = (bytesStr: string) => {
-    try {
-      const b = BigInt(bytesStr);
-      if (b < 1024n) return `${b} B`;
-      if (b < 1048576n) return `${(Number(b) / 1024).toFixed(1)} KB`;
-      if (b < 1073741824n) return `${(Number(b) / 1048576).toFixed(1)} MB`;
-      return `${(Number(b) / 1073741824).toFixed(2)} GB`;
-    } catch {
-      return bytesStr;
-    }
-  };
-
+  const kind = kindOf(name, mime);
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/80 animate-in fade-in duration-150">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-5xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
-        {/* Header Bar */}
-        <div className="px-5 py-3.5 border-b border-zinc-800 flex items-center justify-between gap-4 bg-zinc-950/60">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="p-2 rounded-lg bg-zinc-800 border border-zinc-700/80 text-zinc-300 shrink-0">
-              {isEncrypted ? (
-                <Lock className="h-4 w-4 text-amber-400" />
-              ) : isVideo ? (
-                <FileVideo className="h-4 w-4 text-zinc-300" />
-              ) : isAudio ? (
-                <FileAudio className="h-4 w-4 text-zinc-300" />
-              ) : isImage ? (
-                <FileImage className="h-4 w-4 text-zinc-300" />
-              ) : isTextOrCode ? (
-                <FileText className="h-4 w-4 text-zinc-300" />
-              ) : (
-                <FileGeneric className="h-4 w-4 text-zinc-300" />
-              )}
-            </div>
+    <Sheet title={name} onClose={onClose} width={980} intro={<>{formatBytes(file.sizeBytes)} on {file.driveAccountEmail}. {opened ? 'Unlocked in this browser only.' : 'It comes straight from that drive.'}</>}>
+      <div className="flex flex-col items-center justify-center gap-4 min-h-[260px]">
+        {error && <Problem>{error}</Problem>}
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h3 className="text-xs font-medium font-mono text-zinc-100 truncate max-w-xs sm:max-w-md md:max-w-xl" title={file.displayFilename}>
-                  {file.displayFilename}
-                </h3>
-                {isEncrypted && (
-                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-medium bg-amber-500/10 border border-amber-500/20 text-amber-400 rounded">
-                    ZK-Encrypted
-                  </span>
-                )}
-              </div>
-              <div className="flex items-center gap-2.5 mt-0.5 text-[11px] text-zinc-400 font-mono tabular-nums">
-                <span>{formatBytes(file.sizeBytes)}</span>
-                <span className="text-zinc-600">•</span>
-                <span className="inline-flex items-center gap-1 text-zinc-300">
-                  <HardDrive className="h-3 w-3 text-zinc-400" />
-                  {file.driveAccountEmail}
-                </span>
-              </div>
+        {locked && !opened && (
+          <form onSubmit={unlock} className="w-full max-w-md space-y-4 bg-ink text-white rounded-lg p-5 sm:p-6">
+            <div>
+              <h3 className="text-2xl">This file is locked</h3>
+              <p className="mt-1.5 text-[15px] leading-snug">Your browser scrambled it before the upload. Type the passphrase to open it here. The passphrase is not sent anywhere.</p>
             </div>
+            <div><label className="label !text-white" htmlFor="unlock">Passphrase</label><input id="unlock" type="password" autoFocus autoComplete="off" className="field" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></div>
+            <button type="submit" className="btn bg-signal text-ink hover:bg-white w-full" disabled={busy || !passphrase.trim()}>{busy ? <RefreshCw className="h-5 w-5 animate-spin" /> : <Key className="h-5 w-5" />}{busy ? 'Unlocking' : 'Unlock'}</button>
+          </form>
+        )}
+
+        {!error && url && view === 'video' && <video src={url} controls playsInline onError={explain} className="max-h-[62vh] max-w-full bg-black rounded" />}
+        {!error && url && view === 'image' && <img src={url} alt={name} onError={explain} className="max-h-[62vh] max-w-full object-contain rounded" />}
+        {!error && url && view === 'pdf' && <iframe src={url} title={name} className="w-full h-[62vh] rounded border-2 border-ink bg-white" />}
+        {!error && url && view === 'audio' && (
+          <div className="w-full max-w-lg text-center">
+            <span className="h-24 w-36 mx-auto grid place-items-center border-2 border-ink rounded" style={{ backgroundColor: kind.color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 3px,transparent 3px 16px)' }}><kind.Icon className="h-10 w-10" /></span>
+            <audio src={url} controls onError={explain} className="w-full mt-5" />
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={handleDownloadOriginal}
-              className="px-3 py-1.5 rounded-md bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium flex items-center gap-1.5 transition"
-              title="Download File"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Download</span>
-            </button>
-            <button
-              onClick={onClose}
-              className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
-              title="Close Preview"
-            >
-              <X className="h-4 w-4" />
-            </button>
+        )}
+        {!error && view === 'text' && (
+          <div className="w-full">
+            <div className="flex items-center justify-between gap-3 min-h-[44px]">
+              <span className="note">{text === null ? 'Opening' : cut ? 'This is the first 1 MB. Download the file to see all of it.' : `${text.split('\n').length} ${text.includes('\n') ? 'lines' : 'line'}`}</span>
+              {text && <button className="btn btn-quiet" onClick={() => copy(text)}>{copied === text ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}{copied === text ? 'Copied' : 'Copy text'}</button>}
+            </div>
+            {text !== null && <pre tabIndex={0} className="max-h-[56vh] overflow-auto bg-quay rounded p-4 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{text || 'This file is empty.'}</pre>}
           </div>
-        </div>
-
-        {/* Preview Viewer Body */}
-        <div className="flex-1 overflow-auto bg-zinc-950 flex flex-col items-center justify-center min-h-[380px] p-4">
-          {/* ── Case 1: ZK-Encrypted File Locked ── */}
-          {isEncrypted && !decryptedBlobUrl && (
-            <div className="max-w-md w-full bg-zinc-900 border border-zinc-800 rounded-xl p-6 text-center shadow-xl space-y-4">
-              <div className="h-10 w-10 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-400 flex items-center justify-center mx-auto">
-                <Lock className="h-5 w-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-semibold text-zinc-100">Zero-Knowledge Encrypted Vault</h4>
-                <p className="text-xs text-zinc-400 mt-1 leading-relaxed font-sans">
-                  This file was encrypted in your browser using AES-256-GCM before being stored on Google Drive.
-                  Enter the master passphrase to decrypt and view it in memory.
-                </p>
-              </div>
-
-              <form onSubmit={handleDecrypt} className="space-y-3">
-                <div className="relative text-left">
-                  <label className="text-[11px] font-mono text-zinc-400 block mb-1">
-                    Decryption Passphrase
-                  </label>
-                  <div className="relative">
-                    <Key className="absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
-                    <input
-                      type="password"
-                      value={passphrase}
-                      onChange={(e) => setPassphrase(e.target.value)}
-                      placeholder="Enter passphrase used during upload"
-                      className="w-full pl-8 pr-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-md text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500 font-mono"
-                      required
-                    />
-                  </div>
-                </div>
-
-                {decryptionError && (
-                  <div className="p-2.5 rounded-md bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs flex items-center gap-2 text-left font-mono">
-                    <AlertCircle className="h-4 w-4 shrink-0" />
-                    <span>{decryptionError}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={decrypting || !passphrase.trim()}
-                  className="w-full py-1.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 text-xs font-medium rounded-md transition flex items-center justify-center gap-2"
-                >
-                  {decrypting ? (
-                    <>
-                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                      <span>Decrypting In-Memory...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Key className="h-3.5 w-3.5" />
-                      <span>Decrypt & View</span>
-                    </>
-                  )}
-                </button>
-              </form>
-            </div>
-          )}
-
-          {/* ── Case 2: Video Player (Stream with Range Seeking) ── */}
-          {(isVideo || (decryptedBlobUrl && decryptedMimeType.startsWith('video/'))) && (
-            <div className="w-full h-full flex flex-col items-center justify-center">
-              <video
-                src={decryptedBlobUrl || streamUrl}
-                controls
-                playsInline
-                autoPlay
-                className="max-h-[70vh] max-w-full rounded-lg shadow-2xl border border-zinc-800 bg-black"
-              >
-                Your browser does not support HTML5 video streaming.
-              </video>
-            </div>
-          )}
-
-          {/* ── Case 3: Audio Player ── */}
-          {(isAudio || (decryptedBlobUrl && decryptedMimeType.startsWith('audio/'))) && (
-            <div className="max-w-lg w-full bg-zinc-900 border border-zinc-800 rounded-xl p-6 text-center space-y-4 shadow-2xl">
-              <div className="h-14 w-14 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center mx-auto">
-                <FileAudio className="h-7 w-7" />
-              </div>
-              <div>
-                <h4 className="text-sm font-semibold text-zinc-100 font-mono truncate">{file.displayFilename}</h4>
-                <p className="text-xs text-zinc-400 mt-1">Direct stream from Google Drive pool</p>
-              </div>
-              <audio
-                src={decryptedBlobUrl || streamUrl}
-                controls
-                autoPlay
-                className="w-full rounded-md"
-              />
-            </div>
-          )}
-
-          {/* ── Case 4: Image Viewer ── */}
-          {(isImage || (decryptedBlobUrl && decryptedMimeType.startsWith('image/'))) && (
-            <div className="max-h-[72vh] flex items-center justify-center overflow-auto p-2">
-              <img
-                src={decryptedBlobUrl || streamUrl}
-                alt={file.displayFilename}
-                className="max-h-[68vh] max-w-full rounded-lg object-contain shadow-2xl border border-zinc-800"
-              />
-            </div>
-          )}
-
-          {/* ── Case 5: PDF Viewer ── */}
-          {(isPdf || (decryptedBlobUrl && decryptedMimeType === 'application/pdf')) && (
-            <div className="w-full h-[72vh]">
-              <iframe
-                src={decryptedBlobUrl || streamUrl}
-                title={file.displayFilename}
-                className="w-full h-full rounded-lg border border-zinc-800 bg-white"
-              />
-            </div>
-          )}
-
-          {/* ── Case 6: Text / Code Viewer ── */}
-          {(isTextOrCode || (decryptedBlobUrl && decryptedMimeType.startsWith('text/'))) && (
-            <div className="w-full h-[72vh] flex flex-col bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden shadow-2xl">
-              <div className="px-4 py-2 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between text-xs text-zinc-400 font-mono">
-                <span>{textContent === null ? (textError ? 'Unavailable' : 'Loading...') : isTextCut ? 'First 1 MB. Download the file to see all of it.' : `${textContent.split('\n').length} lines`}</span>
-                {textContent && (
-                  <button
-                    onClick={() => copyToClipboard(textContent, 'code')}
-                    className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-200 transition"
-                  >
-                    {copiedCode ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                    <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
-                  </button>
-                )}
-              </div>
-              <div className="flex-1 overflow-auto p-4 font-mono text-xs text-zinc-200 leading-relaxed whitespace-pre selection:bg-zinc-800">
-                {loadingText || (textContent === null && !textError) ? (
-                  <div className="flex items-center justify-center h-full text-zinc-500 gap-2">
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                    <span>Loading content...</span>
-                  </div>
-                ) : textError ? (
-                  <div className="text-rose-400 text-center py-12">{textError}</div>
-                ) : (
-                  textContent || 'File is empty'
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* ── Case 7: Generic Binary File Inspector ── */}
-          {!isEncrypted && !isImage && !isVideo && !isAudio && !isPdf && !isTextOrCode && (
-            <div className="max-w-md w-full bg-zinc-900 border border-zinc-800 rounded-xl p-6 text-center space-y-4 shadow-2xl">
-              <div className="h-12 w-12 rounded-lg bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center justify-center mx-auto">
-                <FileGeneric className="h-6 w-6" />
-              </div>
-              <div>
-                <h4 className="text-sm font-semibold text-zinc-100 font-mono">{file.displayFilename}</h4>
-                <p className="text-xs text-zinc-400 font-mono mt-1">{file.mimeType}</p>
-              </div>
-
-              <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3 text-left space-y-2 text-xs font-mono">
-                <div className="flex justify-between text-zinc-400">
-                  <span>File Size:</span>
-                  <span className="text-zinc-200 tabular-nums">{formatBytes(file.sizeBytes)}</span>
-                </div>
-                <div className="flex justify-between text-zinc-400">
-                  <span>Stored on:</span>
-                  <span className="text-zinc-300 truncate max-w-[180px]">{file.driveAccountEmail}</span>
-                </div>
-                {file.checksumSha256 && (
-                  <div className="pt-2 border-t border-zinc-800">
-                    <span className="text-zinc-400 block mb-1">SHA-256 Checksum:</span>
-                    <button
-                      onClick={() => copyToClipboard(file.checksumSha256!, 'sha')}
-                      className="w-full flex items-center justify-between p-2 rounded-md bg-zinc-900 border border-zinc-800 text-[10px] font-mono text-zinc-300 hover:text-zinc-100 transition"
-                    >
-                      <span className="truncate">{file.checksumSha256}</span>
-                      {copiedSha ? <Check className="h-3 w-3 text-emerald-400 shrink-0" /> : <Copy className="h-3 w-3 opacity-60 shrink-0" />}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <button
-                onClick={handleDownloadOriginal}
-                className="w-full py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-md transition flex items-center justify-center gap-2"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Download</span>
-              </button>
-            </div>
-          )}
-        </div>
+        )}
+        {view === 'none' && (!locked || opened) && (
+          <div className="text-center">
+            <span className="h-24 w-36 mx-auto grid place-items-center border-2 border-ink rounded" style={{ color: kind.text, backgroundColor: kind.color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 3px,transparent 3px 16px)' }}><kind.Icon className="h-10 w-10" /></span>
+            <p className="mt-4 text-[15px]">There is no preview for this kind of file. Download it to open it.</p>
+          </div>
+        )}
+        {!error && !url && !locked && view !== 'none' && view !== 'text' && <p className="note">Opening</p>}
       </div>
-    </div>
+
+      <div className="mt-5 pt-4 border-t-2 border-quay flex flex-wrap items-center gap-3">
+        {file.checksumSha256 && (
+          <button className="btn btn-quiet !whitespace-normal text-left mr-auto text-sm" onClick={() => copy(file.checksumSha256!)} title={`SHA-256: ${file.checksumSha256}`}>
+            {copied === file.checksumSha256 ? <Check className="h-4 w-4 shrink-0" /> : <Copy className="h-4 w-4 shrink-0" />}{copied === file.checksumSha256 ? 'Fingerprint copied' : 'Copy fingerprint (SHA-256)'}
+          </button>
+        )}
+        {opened && <a className="btn btn-main" href={opened.url} download={opened.name.split('/').pop()}><Download className="h-5 w-5" />Save unlocked file</a>}
+        <button className={`btn ${opened ? 'btn-plain' : 'btn-main'}`} onClick={() => api.download(file.id).catch((err) => toast.error(`Download failed. ${err.message}`))}><Download className="h-5 w-5" />{locked ? 'Download locked file' : 'Download'}</button>
+      </div>
+    </Sheet>
   );
 };

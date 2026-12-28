@@ -20,7 +20,9 @@ export async function extractFilesFromDataTransfer(
     const entries: any[] = [];
     for (let i = 0; i < items.length; i++) {
       const entry = items[i].webkitGetAsEntry();
+      const plain = items[i].getAsFile();
       if (entry) entries.push(entry);
+      else if (plain) queued.push({ file: plain, relativePath: plain.name }); // e.g. a picture dragged out of another program
     }
 
     const traverse = async (entry: any, currentPath = ''): Promise<void> => {

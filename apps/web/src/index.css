@@ -1,25 +1,44 @@
+@import '@fontsource-variable/archivo/wdth.css';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  body {
-    @apply bg-zinc-950 text-zinc-100 font-sans antialiased selection:bg-zinc-800 selection:text-zinc-100;
-  }
+  html { scroll-behavior: smooth; }
+  body { @apply bg-quay text-ink font-sans antialiased; }
+  h1, h2, h3, .display { font-stretch: 72%; font-weight: 800; letter-spacing: -0.005em; word-spacing: 0.09em; line-height: 1; text-wrap: balance; }
+  :focus-visible { outline: 3px solid #101b3a; outline-offset: 2px; box-shadow: 0 0 0 2px #fff; }
+  button { @apply disabled:cursor-not-allowed; }
+  ::selection { background: #ffc21a; color: #101b3a; }
 }
 
-/* High-density, subtle scrollbar for developer dashboards */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-md font-bold text-[15px] whitespace-nowrap transition-transform duration-150 active:translate-y-0.5 disabled:opacity-45; }
+  .btn-main { @apply bg-crane-deep text-white hover:bg-ink; }
+  .btn-ink { @apply bg-ink text-white hover:bg-sea-deep; }
+  .btn-plain { @apply bg-white text-ink border-2 border-ink hover:bg-signal; }
+  .btn-quiet { @apply text-ink underline underline-offset-4 decoration-2 px-2 hover:decoration-crane; }
+  .icon-btn { @apply inline-flex items-center justify-center h-11 w-11 rounded-md text-ink hover:bg-signal transition-colors disabled:opacity-45; }
+  .field { @apply w-full min-h-[44px] px-3.5 rounded-md bg-white border-2 border-ink text-[15px] text-ink placeholder:text-ink-soft disabled:opacity-60; }
+  .label { @apply block text-sm font-bold text-ink mb-1.5; }
+  .note { @apply text-sm leading-relaxed text-ink-soft; }
 }
-::-webkit-scrollbar-track {
-  background: #09090b;
-}
-::-webkit-scrollbar-thumb {
-  background: #27272a;
-  border-radius: 3px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+
+/* Dialogs are native <dialog>: focus stays inside and Esc closes them. */
+.sheet { @apply p-0 m-auto rounded-xl bg-white text-ink w-[min(100%-24px,var(--w,560px))] max-h-[min(92dvh,860px)] overflow-hidden; }
+.sheet[open] { display: flex; flex-direction: column; animation: sheet-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.sheet::backdrop { background: rgb(16 27 58 / 0.72); animation: fade-in 200ms; }
+@keyframes sheet-in { from { transform: translateY(36px); opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes toast-in { from { transform: translateY(24px); opacity: 0; } }
+@keyframes rise { from { transform: translateY(18px); opacity: 0; } }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+.toasts { position: fixed; inset: auto 16px 16px auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; width: min(420px, calc(100vw - 32px)); }
+.toasts > * { animation: toast-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.rise { animation: rise 360ms cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after, ::backdrop { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
 }

@@ -58,6 +58,17 @@ describe('sample mode', () => {
     expect((await request(app).post('/api/files/allocate').set(headers).send({ originalFilename: 'x', fileSizeBytes: 26 * MB })).status).toBe(413);
   });
 
+  it('is the same pool when opened as a folder', async () => {
+    const dav = '/webdav/' + encodeURIComponent('day 1 & 2.bin');
+    const bytes = crypto.randomBytes(300_000);
+    await request(app).put(dav).set(headers).send(bytes).expect(201);
+    expect((await request(app).get(dav).set(headers).buffer().parse(binary)).body).toEqual(bytes);
+    const listing = (await request(app).propfind('/webdav/').set(headers).set('Depth', '1').buffer().parse(binary)).body.toString();
+    expect(listing).toContain('<D:displayname>day 1 &amp; 2.bin</D:displayname>');
+    await request(app).delete(dav).set(headers).expect(204);
+    await request(app).get(dav).set(headers).expect(404);
+  });
+
   it('notices an unplugged drive, frees the space it held and uses another one', async () => {
     const home = await drive('home');
     await request(app).post(`/api/sample/drives/${home.id}/unplug`).set(headers).expect(200);

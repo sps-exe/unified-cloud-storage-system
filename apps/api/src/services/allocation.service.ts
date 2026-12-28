@@ -110,7 +110,7 @@ export class AllocationService {
             FROM drive_accounts da WHERE da.user_id = ${userId}::uuid AND da.status = 'ACTIVE';
           `;
           if (most === null) {
-            throw new AppError(409, 'NO_DRIVE_ACCOUNT', 'No Google Drive account is connected yet. Open Accounts and connect one first.');
+            throw new AppError(409, 'NO_DRIVE_ACCOUNT', 'No Google Drive account is connected yet. Open Drives and connect one first.');
           }
           logger.warn(
             { userId, fileSize: fileSizeBytes.toString() },

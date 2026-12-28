@@ -31,6 +31,16 @@ export function resolveUrl(endpoint: string): string {
   return `${API_BASE}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 }
 
+/** An answer the server gave on purpose, with its machine-readable code. */
+export class RequestError extends Error {
+  constructor(message: string, readonly code: string, readonly status: number) { super(message); }
+}
+const OFFLINE = 'UCSS cannot be reached. Check your internet connection, then try again.';
+export const isOffline = (error: unknown) => error instanceof RequestError && error.status === 0;
+
+/** Fired when the server no longer accepts this login, so the app can go back to the sign-in page. */
+export const SIGNED_OUT = 'ucss:signed-out';
+
 class ApiClient {
   private accessToken: string | null = null;
   private refreshTokenValue: string | null = null;
@@ -101,7 +111,7 @@ class ApiClient {
       ...options,
       headers,
       credentials: 'include', // for HttpOnly refresh cookie
-    });
+    }).catch(() => { throw new RequestError(OFFLINE, 'OFFLINE', 0); });
 
     if (res.status === 401 && retryOnAuth && !endpoint.includes('/auth/refresh') && !endpoint.includes('/auth/login') && !endpoint.includes('/auth/register')) {
       // Attempt token refresh
@@ -111,13 +121,10 @@ class ApiClient {
       }
     }
 
-    const data: ApiResponse<T> = await res.json();
-    if (!res.ok || !data.ok) {
-      const err = (data as ApiError).error || {
-        code: 'REQUEST_FAILED',
-        message: `HTTP ${res.status} Error`,
-      };
-      throw new Error(err.message || 'Request failed');
+    const data = (await res.json().catch(() => null)) as ApiResponse<T> | null; // a proxy's error page is not JSON
+    if (!res.ok || !data?.ok) {
+      const err = data && !data.ok ? data.error : undefined;
+      throw new RequestError(err?.message || `The server had a problem (${res.status}). Try again in a moment.`, err?.code ?? 'REQUEST_FAILED', res.status);
     }
 
     return data as ApiSuccess<T>;
@@ -167,8 +174,10 @@ class ApiClient {
 
         // Only clear tokens if the refresh endpoint explicitly rejected them (401/403)
         if (res.status === 401 || res.status === 403) {
+          const wasSignedIn = Boolean(this.accessToken);
           this.setToken(null);
           this.setRefreshToken(null);
+          if (wasSignedIn) window.dispatchEvent(new Event(SIGNED_OUT));
         }
         return false;
       } catch {
@@ -201,17 +210,19 @@ export interface PublicConfig {
   registrationOpen: boolean;
   firstRun: boolean;
   googleConfigured: boolean;
+  sampleMode: boolean;
   googleRedirectUri: string;
   maxUploadBytes: number;
   webdavUrl: string;
 }
 
-/** POSTs multipart form data with upload progress (fetch can't report it). */
-export function uploadWithProgress(
+/** POSTs multipart form data with upload progress (fetch can't report it). Aborting the signal stops it. */
+export function uploadWithProgress<T>(
   endpoint: string,
   form: FormData,
   onProgress: (fraction: number) => void,
-): Promise<void> {
+  signal: AbortSignal,
+): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', resolveUrl(endpoint));
@@ -219,13 +230,32 @@ export function uploadWithProgress(
     if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.withCredentials = true;
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
-    xhr.onerror = () => reject(new Error('Network error during upload'));
+    xhr.onerror = () => reject(new RequestError('The connection broke before UCSS could confirm this file. Look in your files before sending it again.', 'OFFLINE', 0));
+    xhr.onabort = () => reject(new RequestError('You stopped this upload. Nothing was saved.', 'STOPPED', 0));
     xhr.onload = () => {
-      let body: ApiResponse<unknown> | null = null;
+      let body: ApiResponse<T> | null = null;
       try { body = JSON.parse(xhr.responseText); } catch { /* non-JSON error page */ }
-      if (xhr.status >= 200 && xhr.status < 300 && body?.ok) return resolve();
-      reject(new Error((body && !body.ok && body.error.message) || `Upload failed (HTTP ${xhr.status})`));
+      if (xhr.status >= 200 && xhr.status < 300 && body?.ok) return resolve(body.data);
+      const err = body && !body.ok ? body.error : undefined;
+      reject(new RequestError(err?.message || `Upload failed (${xhr.status})`, err?.code ?? 'REQUEST_FAILED', xhr.status));
     };
+    if (signal.aborted) return xhr.onabort!(new ProgressEvent('abort'));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
     xhr.send(form);
   });
+}
+
+/** Copies text; plain-http pages have no clipboard API, so fall back to the old way. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = Object.assign(document.createElement('textarea'), { value: text });
+    (document.querySelector('dialog[open]') ?? document.body).append(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  }
 }

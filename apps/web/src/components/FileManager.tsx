@@ -1,36 +1,17 @@
-import React, { useState } from 'react';
-import {
-  Search,
-  Upload,
-  Download,
-  Edit2,
-  Trash2,
-  Eye,
-  Lock,
-  FileText,
-  FileImage,
-  FileVideo,
-  FileAudio,
-  FileArchive,
-  File as FileGeneric,
-  ChevronLeft,
-  ChevronRight,
-  HardDrive,
-  Copy,
-  Check,
-  Plus,
-  UploadCloud,
-} from './icons';
-import { api, formatBytes } from '../lib/api';
-import { extractFilesFromDataTransfer } from '../lib/file-tree';
+import React, { useEffect, useRef, useState } from 'react';
+import { Search, Upload, Download, Edit2, Trash2, Eye, ChevronLeft, ChevronRight, Copy, Check, X } from './icons';
+import { api, copyText, formatBytes } from '../lib/api';
+import { hullColor, kindOf } from '../lib/kinds';
 import { useToast } from './Toast';
 import { FilePreviewModal } from './FilePreviewModal';
-import type { FileDto, DriveAccountDto, PaginationMeta } from '@ucss/shared';
+import { Problem, Sheet } from './Sheet';
+import type { Story } from './StoryStrip';
+import type { FileDto, DriveAccountDetailDto, PaginationMeta } from '@ucss/shared';
 
 interface FileManagerProps {
   files: FileDto[];
   meta: PaginationMeta;
-  accounts: DriveAccountDto[];
+  accounts: DriveAccountDetailDto[];
   search: string;
   onSearchChange: (val: string) => void;
   selectedAccount: string;
@@ -42,534 +23,214 @@ interface FileManagerProps {
   onSortChange: (sortBy: string, sortOrder: 'asc' | 'desc') => void;
   page: number;
   onPageChange: (newPage: number) => void;
-  onOpenUpload: (preselectedFiles?: File[]) => void;
-  onOpenAccounts?: () => void;
+  onOpenUpload: () => void;
   onRefresh: () => void;
-  isLoading?: boolean;
+  tell: (story: Story) => void;
+  isLoading: boolean;
 }
 
+const KINDS = [
+  { label: 'All', value: '' },
+  { label: 'Documents', value: 'application/pdf,text/,application/msword,application/vnd.openxmlformats*,application/vnd.ms-*' },
+  { label: 'Images', value: 'image/' },
+  { label: 'Videos', value: 'video/' },
+  { label: 'Archives', value: 'application/zip,application/x-zip-compressed,application/x-tar,application/gzip,application/x-7z-compressed,application/vnd.rar' },
+  { label: 'Audio', value: 'audio/' },
+];
+
 export const FileManager: React.FC<FileManagerProps> = ({
-  files,
-  meta,
-  accounts,
-  search,
-  onSearchChange,
-  selectedAccount,
-  onAccountChange,
-  selectedMime,
-  onMimeChange,
-  sortBy,
-  sortOrder,
-  onSortChange,
-  page,
-  onPageChange,
-  onOpenUpload,
-  onOpenAccounts,
-  onRefresh,
-  isLoading = false,
+  files, meta, accounts, search, onSearchChange, selectedAccount, onAccountChange, selectedMime, onMimeChange,
+  sortBy, sortOrder, onSortChange, page, onPageChange, onOpenUpload, onRefresh, tell, isLoading,
 }) => {
   const toast = useToast();
-  const [copiedSha, setCopiedSha] = useState<string | null>(null);
-  const [renamingFile, setRenamingFile] = useState<FileDto | null>(null);
-  const [renameValue, setRenameValue] = useState('');
-  const [deletingFile, setDeletingFile] = useState<FileDto | null>(null);
-  const [previewFile, setPreviewFile] = useState<FileDto | null>(null);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [isDragOver, setIsDragOver] = useState(false);
+  const [typed, setTyped] = useState(search);
+  const [copied, setCopied] = useState('');
+  const [renaming, setRenaming] = useState<FileDto | null>(null);
+  const [newName, setNewName] = useState('');
+  const [deleting, setDeleting] = useState<FileDto | null>(null);
+  const [preview, setPreview] = useState<FileDto | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const getFileIcon = (mime: string) => {
-    if (mime.includes('image')) return <FileImage className="h-3.5 w-3.5 text-zinc-300" />;
-    if (mime.includes('video')) return <FileVideo className="h-3.5 w-3.5 text-zinc-300" />;
-    if (mime.includes('audio')) return <FileAudio className="h-3.5 w-3.5 text-zinc-300" />;
-    if (mime.includes('pdf') || mime.includes('text') || mime.includes('document'))
-      return <FileText className="h-3.5 w-3.5 text-zinc-300" />;
-    if (mime.includes('zip') || mime.includes('tar') || mime.includes('gzip'))
-      return <FileArchive className="h-3.5 w-3.5 text-zinc-300" />;
-    return <FileGeneric className="h-3.5 w-3.5 text-zinc-400" />;
+  const change = useRef(onSearchChange); // a running upload re-renders often and must not restart the wait below
+  change.current = onSearchChange;
+  useEffect(() => { setTyped(search); }, [search]);
+  useEffect(() => {
+    if (typed === search) return;
+    const wait = setTimeout(() => change.current(typed), 250);
+    return () => clearTimeout(wait);
+  }, [typed, search]);
+
+  const driveIndex = (id: string) => accounts.findIndex((a) => a.id === id);
+  const filtered = Boolean(search || selectedAccount || selectedMime);
+
+  const copyHash = async (hash: string) => {
+    if (!(await copyText(hash))) return toast.error('The browser did not allow copying');
+    setCopied(hash);
+    toast.success('Copied the fingerprint (SHA-256). Two files with the same one are exactly the same.');
+    setTimeout(() => setCopied(''), 2000);
   };
-
-  const copyToClipboard = (text: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedSha(text);
-    toast.success('SHA-256 checksum copied to clipboard');
-    setTimeout(() => setCopiedSha(null), 2000);
+  const download = (file: FileDto) => {
+    api.download(file.id)
+      .then(() => toast.info(`Fetching ${file.displayFilename} from ${file.driveAccountEmail}`))
+      .catch((err) => toast.error(`Download failed. ${err.message}`));
   };
-
-  const handleDownload = (fileId: string, filename: string) => {
-    api.download(fileId)
-      .then(() => toast.info(`Downloading ${filename}`))
-      .catch((err) => toast.error('Download failed: ' + err.message));
-  };
-
-  const submitRename = async () => {
-    if (!renamingFile || !renameValue.trim()) return;
-    setActionLoading(true);
+  const attempt = async (action: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
     try {
-      await api.request(`/api/files/${renamingFile.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ displayFilename: renameValue.trim() }),
-      });
-      toast.success('File renamed successfully');
-      setRenamingFile(null);
+      await action();
       onRefresh();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Rename failed');
+      setError(err instanceof Error ? err.message : 'That did not work');
     } finally {
-      setActionLoading(false);
+      setBusy(false);
     }
   };
-
-  const confirmDelete = async () => {
-    if (!deletingFile) return;
-    setActionLoading(true);
-    try {
-      await api.request(`/api/files/${deletingFile.id}`, {
-        method: 'DELETE',
-      });
-      toast.success(`Deleted ${deletingFile.displayFilename}`);
-      setDeletingFile(null);
-      onRefresh();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Delete failed');
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
+  const rename = (e: React.FormEvent) => {
     e.preventDefault();
-    e.stopPropagation();
-    if (!isDragOver) setIsDragOver(true);
+    const file = renaming;
+    const name = newName.trim();
+    if (!file || !name) return;
+    if (name === file.displayFilename) return setRenaming(null);
+    void attempt(async () => {
+      await api.request(`/api/files/${file.id}`, { method: 'PATCH', body: JSON.stringify({ displayFilename: name }) });
+      setRenaming(null);
+      tell({ tone: 'good', what: `${file.displayFilename} is now called ${name}.`, why: 'Only the name changed. The file did not move and nothing was uploaded again.', without: 'You would first have to find out which Google account holds it.' });
+    });
   };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
+  const remove = () => {
+    const file = deleting;
+    if (!file) return;
+    void attempt(async () => {
+      const { data } = await api.request<{ message: string }>(`/api/files/${file.id}`, { method: 'DELETE' });
+      setDeleting(null);
+      const clean = data.message === 'File deleted successfully';
+      tell(clean
+        ? { tone: 'good', what: `${file.displayFilename} is deleted. ${formatBytes(file.sizeBytes)} is free again on ${file.driveAccountEmail}.`, why: 'UCSS skips the Google bin, because files in the bin still use up space.', without: 'You would delete it, then wonder why the drive is still full.' }
+        : { tone: 'bad', what: `${file.displayFilename} left your list, but its drive did not answer.`, why: data.message, without: 'The leftover copy would keep using space without anyone telling you.' });
+    });
   };
-
-  const handleDrop = async (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
-    try {
-      const queued = await extractFilesFromDataTransfer(e.dataTransfer);
-      if (queued.length > 0) {
-        onOpenUpload(queued.map((q) => q.file));
-      }
-    } catch {
-      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        onOpenUpload(Array.from(e.dataTransfer.files));
-      }
-    }
-  };
-
-  const mimeFilters = [
-    { label: 'All Files', value: '' },
-    { label: 'Documents', value: 'application/pdf,text/,application/msword,application/vnd.openxmlformats*,application/vnd.ms-*' },
-    { label: 'Images', value: 'image/' },
-    { label: 'Videos', value: 'video/' },
-    { label: 'Archives', value: 'application/zip,application/x-tar,application/gzip,application/x-7z-compressed,application/vnd.rar' },
-    { label: 'Audio', value: 'audio/' },
-  ];
 
   return (
-    <div
-      onDragOver={handleDragOver}
-      onDragLeave={handleDragLeave}
-      onDrop={handleDrop}
-      className="bg-zinc-900 border border-zinc-800 rounded-xl relative overflow-hidden"
-    >
-      {/* Drag & Drop Visual Overlay */}
-      {isDragOver && (
-        <div className="absolute inset-0 z-40 bg-zinc-950/90 flex flex-col items-center justify-center border-2 border-dashed border-zinc-600 rounded-xl pointer-events-none animate-in fade-in duration-150">
-          <UploadCloud className="h-10 w-10 text-zinc-300 animate-pulse mb-2" />
-          <p className="text-sm font-semibold text-zinc-100">Drop to upload</p>
-          <p className="text-xs text-zinc-400 mt-1">Each file goes to the drive with the most free space</p>
-        </div>
-      )}
-
-      {/* Action & Filter Toolbar */}
-      <div className="p-3.5 sm:p-4 border-b border-zinc-800 space-y-3 bg-zinc-950/40">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          {/* Search bar */}
-          <div className="relative w-full sm:w-80">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Filter files across all drives..."
-              className="w-full pl-8 pr-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none focus:border-zinc-600 focus:ring-1 focus:ring-zinc-600/30 transition"
-            />
+    <section id="files" aria-labelledby="files-title" className="px-3 sm:px-6 pt-8 pb-14">
+      <div>
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 id="files-title" className="text-4xl mr-auto">Your files</h2>
+          <div className="relative w-full sm:w-80 order-last sm:order-none">
+            <Search className="absolute left-3.5 top-3 h-5 w-5" />
+            <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search every drive at once" aria-label="Search every drive at once" className="field !pl-11" maxLength={200} />
           </div>
-
-          {/* Action buttons */}
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <button
-              onClick={() => onOpenUpload()}
-              disabled={accounts.length === 0}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Upload</span>
-            </button>
-          </div>
+          <button onClick={onOpenUpload} className="btn btn-main"><Upload className="h-5 w-5" />Add files</button>
         </div>
 
-        {/* Secondary Filter Row */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs pt-0.5">
-          {/* MIME Filter Tabs */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-0.5 sm:pb-0">
-            {mimeFilters.map((f) => (
-              <button
-                key={f.value}
-                onClick={() => onMimeChange(f.value)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition ${
-                  selectedMime === f.value
-                    ? 'bg-zinc-800 text-zinc-100 border border-zinc-700'
-                    : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 border border-transparent'
-                }`}
-              >
-                {f.label}
-              </button>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <div className="flex gap-1.5 overflow-x-auto max-w-full py-1 px-0.5 mr-auto" role="group" aria-label="Kind of file">
+            {KINDS.map((k) => (
+              <button key={k.label} aria-pressed={selectedMime === k.value} onClick={() => onMimeChange(k.value)}
+                className={`h-11 px-4 rounded-md font-bold text-[15px] whitespace-nowrap shrink-0 transition-colors ${selectedMime === k.value ? 'bg-ink text-white' : 'bg-white hover:bg-signal'}`}>{k.label}</button>
             ))}
           </div>
-
-          {/* Account Filter & Sorting */}
-          <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-            <select
-              value={selectedAccount}
-              onChange={(e) => onAccountChange(e.target.value)}
-              className="px-2.5 py-1 bg-zinc-950 border border-zinc-800 rounded-md text-xs text-zinc-300 focus:outline-none focus:border-zinc-700 font-mono"
-            >
-              <option value="">All Connected Drives</option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.googleEmail}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={`${sortBy}-${sortOrder}`}
-              onChange={(e) => {
-                const [sb, so] = e.target.value.split('-');
-                onSortChange(sb as string, so as 'asc' | 'desc');
-              }}
-              className="px-2.5 py-1 bg-zinc-950 border border-zinc-800 rounded-md text-xs text-zinc-300 focus:outline-none focus:border-zinc-700 font-mono"
-            >
-              <option value="createdAt-desc">Newest First</option>
-              <option value="createdAt-asc">Oldest First</option>
-              <option value="name-asc">Name (A-Z)</option>
-              <option value="name-desc">Name (Z-A)</option>
-              <option value="size-desc">Size (Largest)</option>
-              <option value="size-asc">Size (Smallest)</option>
-            </select>
-          </div>
+          <select value={selectedAccount} onChange={(e) => onAccountChange(e.target.value)} aria-label="Drive" className="field !w-auto max-w-full grow sm:grow-0">
+            <option value="">Every drive</option>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.googleEmail}</option>)}
+          </select>
+          <select value={`${sortBy}-${sortOrder}`} aria-label="Order" className="field !w-auto grow sm:grow-0"
+            onChange={(e) => { const [by, order] = e.target.value.split('-'); onSortChange(by!, order as 'asc' | 'desc'); }}>
+            <option value="createdAt-desc">Newest first</option>
+            <option value="createdAt-asc">Oldest first</option>
+            <option value="name-asc">Name, A to Z</option>
+            <option value="name-desc">Name, Z to A</option>
+            <option value="size-desc">Biggest first</option>
+            <option value="size-asc">Smallest first</option>
+          </select>
         </div>
-      </div>
 
-      {/* File Table / Empty States / Loading Skeletons */}
-      <div className="overflow-x-auto min-h-[300px]">
-        {isLoading ? (
-          /* Sleek Skeleton Loading State */
-          <div className="p-4 space-y-2.5">
-            {[1, 2, 3, 4, 5].map((i) => (
-              <div
-                key={i}
-                className="h-10 bg-zinc-950/60 rounded-md animate-pulse flex items-center justify-between px-3 border border-zinc-800/50"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="h-6 w-6 rounded bg-zinc-800 shrink-0" />
-                  <div className="h-3 w-40 bg-zinc-800 rounded" />
-                </div>
-                <div className="h-3 w-16 bg-zinc-800 rounded hidden sm:block" />
-                <div className="h-4 w-24 bg-zinc-800 rounded hidden md:block" />
-                <div className="h-4 w-16 bg-zinc-800 rounded" />
-              </div>
-            ))}
-          </div>
-        ) : accounts.length === 0 ? (
-          /* Graceful Zero-Account Setup Empty State */
-          <div className="text-center py-16 px-4 flex flex-col items-center justify-center">
-            <div className="h-10 w-10 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center mb-3">
-              <HardDrive className="h-5 w-5 text-zinc-400" />
-            </div>
-            <h3 className="text-sm font-semibold text-zinc-100">No Google Drive Accounts Connected</h3>
-            <p className="text-xs text-zinc-400 mt-1 max-w-sm">
-              Connect your first Google account to start your storage pool.
-            </p>
-            {onOpenAccounts && (
-              <button
-                onClick={onOpenAccounts}
-                className="mt-4 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold transition"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Connect Google Drive</span>
-              </button>
-            )}
-          </div>
-        ) : files.length === 0 ? (
-          /* Graceful Zero-Files Empty State */
-          <div className="text-center py-16 px-4 flex flex-col items-center justify-center text-zinc-500">
-            <div className="h-10 w-10 rounded-lg bg-zinc-950 border border-zinc-800 flex items-center justify-center mb-3">
-              <FileGeneric className="h-5 w-5 text-zinc-500" />
-            </div>
-            <p className="font-medium text-zinc-300 text-xs">No files matching criteria</p>
-            <p className="text-xs text-zinc-500 mt-1 max-w-xs">
-              {search || selectedAccount || selectedMime
-                ? 'Try adjusting your search query or filter settings.'
-                : 'Drop files anywhere on the surface to upload.'}
-            </p>
-            {!search && !selectedAccount && !selectedMime && (
-              <button
-                onClick={() => onOpenUpload()}
-                className="mt-4 flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs font-medium border border-zinc-700 transition"
-              >
-                <Upload className="h-3.5 w-3.5 text-zinc-300" />
-                <span>Upload First File</span>
-              </button>
+        {files.length === 0 ? (
+          <div className="mt-5 bg-white rounded-lg px-6 py-14 text-center">
+            {isLoading ? <p className="display text-3xl">Looking on every drive</p> : filtered ? (
+              <>
+                <p className="display text-3xl">Nothing matches</p>
+                <p className="note mt-2">UCSS looked at the names on every drive you connected.</p>
+                <button className="btn btn-ink mt-5" onClick={() => { onSearchChange(''); onAccountChange(''); onMimeChange(''); }}><X className="h-5 w-5" />Show all files</button>
+              </>
+            ) : (
+              <>
+                <p className="display text-3xl">No files yet</p>
+                <p className="note mt-2">{accounts.length === 0 ? 'Connect a drive first, then add a file.' : 'Add one and watch where it goes. You can also drop files anywhere on this page.'}</p>
+              </>
             )}
           </div>
         ) : (
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400 font-medium uppercase tracking-wider text-[10px]">
-                <th className="py-2.5 px-3.5">Name</th>
-                <th className="py-2.5 px-3.5">Size</th>
-                <th className="py-2.5 px-3.5 hidden sm:table-cell">Storage Drive</th>
-                <th className="py-2.5 px-3.5 hidden md:table-cell">SHA-256 Checksum</th>
-                <th className="py-2.5 px-3.5 hidden sm:table-cell">Uploaded At</th>
-                <th className="py-2.5 px-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800/60">
-              {files.map((file) => (
-                <tr
-                  key={file.id}
-                  className="hover:bg-zinc-800/40 transition-colors group text-zinc-300"
-                >
-                  {/* Name & Icon */}
-                  <td className="py-2 px-3.5">
-                    <div
-                      onClick={() => setPreviewFile(file)}
-                      className="flex items-center gap-2.5 min-w-0 cursor-pointer group/title"
-                      title="Click to preview file"
-                    >
-                      <div className="p-1.5 rounded bg-zinc-950 border border-zinc-800 text-zinc-300 group-hover/title:border-zinc-700 transition shrink-0">
-                        {file.displayFilename.endsWith('.enc') ? (
-                          <Lock className="h-3.5 w-3.5 text-amber-400" />
-                        ) : (
-                          getFileIcon(file.mimeType)
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="font-medium text-zinc-200 group-hover/title:text-zinc-100 transition truncate max-w-[110px] sm:max-w-xs" title={file.displayFilename}>
-                            {file.displayFilename}
-                          </p>
-                          {file.displayFilename.endsWith('.enc') && (
-                            <span className="px-1 py-0.2 text-[9px] font-mono font-medium bg-amber-500/10 border border-amber-500/30 text-amber-400 rounded shrink-0">
-                              ZK
-                            </span>
-                          )}
-                        </div>
-                        {file.originalFilename !== file.displayFilename && (
-                          <p className="text-[10px] text-zinc-500 truncate font-mono" title={`Original: ${file.originalFilename}`}>
-                            orig: {file.originalFilename}
-                          </p>
-                        )}
-                      </div>
-                    </div>
-                  </td>
+          <ul className={`mt-5 bg-white rounded-lg divide-y-2 divide-quay transition-opacity ${isLoading ? 'opacity-60' : ''}`} aria-busy={isLoading}>
+            {files.map((file) => {
+              const kind = kindOf(file.displayFilename, file.mimeType);
+              const index = driveIndex(file.driveAccountId);
+              return (
+                <li key={file.id} className="grid grid-cols-[auto_1fr] lg:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 sm:gap-x-4 px-3 sm:px-4 py-2.5">
+                  <span className="h-11 w-14 grid place-items-center border-2 border-ink rounded-sm" title={kind.label} style={{ color: kind.text, backgroundColor: kind.color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 2px,transparent 2px 9px)' }}><kind.Icon className="h-5 w-5" /></span>
+                  <div className="min-w-0">
+                    <button onClick={() => setPreview(file)} className="block max-w-full truncate text-left font-bold text-[16px] hover:underline underline-offset-4 decoration-2 min-h-[28px]" title={file.displayFilename}>{file.displayFilename}</button>
+                    <p className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm text-ink-soft">
+                      <span className="tabular-nums">{formatBytes(file.sizeBytes)}</span>
+                      <span className="inline-flex items-center gap-1.5 min-w-0"><span className="h-3 w-4 border border-ink shrink-0" style={{ background: hullColor(index) }} /><span className="truncate max-w-[210px]" title={file.driveAccountEmail}>{file.driveAccountEmail}</span></span>
+                      <span>{new Date(file.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                      {file.checksumSha256 && (
+                        <button className="hidden md:inline-flex items-center gap-1 hover:text-ink hover:underline" onClick={() => copyHash(file.checksumSha256!)} title="Copy the fingerprint (SHA-256) of this file">
+                          fingerprint {file.checksumSha256.slice(0, 8)}{copied === file.checksumSha256 ? <Check className="h-3.5 w-3.5 text-go" /> : <Copy className="h-3.5 w-3.5" />}
+                        </button>
+                      )}
+                      {file.originalFilename !== file.displayFilename && !file.displayFilename.endsWith(`/${file.originalFilename}`) && <span className="hidden xl:inline truncate max-w-[260px]">was {file.originalFilename}</span>}
+                    </p>
+                  </div>
+                  <div className="col-start-2 lg:col-start-3 flex -ml-3 lg:ml-0">
+                    <button className="icon-btn" onClick={() => setPreview(file)} aria-label={`Look at ${file.displayFilename}`} title="Look at it"><Eye className="h-5 w-5" /></button>
+                    <button className="icon-btn" onClick={() => download(file)} aria-label={`Download ${file.displayFilename}`} title="Download"><Download className="h-5 w-5" /></button>
+                    <button className="icon-btn" onClick={() => { setError(null); setRenaming(file); setNewName(file.displayFilename); }} aria-label={`Rename ${file.displayFilename}`} title="Rename"><Edit2 className="h-5 w-5" /></button>
+                    <button className="icon-btn hover:!bg-crane-pale" onClick={() => { setError(null); setDeleting(file); }} aria-label={`Delete ${file.displayFilename}`} title="Delete"><Trash2 className="h-5 w-5" /></button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
 
-                  {/* Size */}
-                  <td className="py-2 px-3.5 font-mono tabular-nums text-zinc-200 whitespace-nowrap">
-                    {formatBytes(file.sizeBytes)}
-                  </td>
-
-                  {/* Drive Account Badge */}
-                  <td className="py-2 px-3.5 hidden sm:table-cell whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800 inline-flex font-mono">
-                      <HardDrive className="h-3 w-3 text-zinc-500 shrink-0" />
-                      <span className="text-[11px] truncate max-w-[140px]" title={file.driveAccountEmail}>
-                        {file.driveAccountEmail}
-                      </span>
-                    </div>
-                  </td>
-
-                  {/* Checksum */}
-                  <td className="py-2 px-3.5 hidden md:table-cell whitespace-nowrap">
-                    {file.checksumSha256 ? (
-                      <button
-                        onClick={() => copyToClipboard(file.checksumSha256!)}
-                        className="flex items-center gap-1 font-mono text-[10px] text-zinc-500 hover:text-zinc-300 transition"
-                        title="Click to copy full SHA-256 hash"
-                      >
-                        <span>{file.checksumSha256.slice(0, 10)}...</span>
-                        {copiedSha === file.checksumSha256 ? (
-                          <Check className="h-3 w-3 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3 w-3 opacity-60" />
-                        )}
-                      </button>
-                    ) : (
-                      <span className="text-zinc-600">—</span>
-                    )}
-                  </td>
-
-                  {/* Upload Date */}
-                  <td className="py-2 px-3.5 hidden sm:table-cell text-zinc-400 whitespace-nowrap text-[11px] font-mono tabular-nums">
-                    {new Date(file.createdAt).toLocaleDateString(undefined, {
-                      month: 'short',
-                      day: 'numeric',
-                      year: 'numeric',
-                    })}
-                  </td>
-
-                  {/* Inline Action Buttons */}
-                  <td className="py-2 px-3.5 text-right whitespace-nowrap">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        onClick={() => setPreviewFile(file)}
-                        className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
-                        title="Preview / Stream File"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => handleDownload(file.id, file.displayFilename)}
-                        className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
-                        title="Download File"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => {
-                          setRenamingFile(file);
-                          setRenameValue(file.displayFilename);
-                        }}
-                        className="p-1 rounded text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
-                        title="Rename File"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        onClick={() => setDeletingFile(file)}
-                        className="p-1 rounded text-zinc-400 hover:text-rose-400 hover:bg-zinc-800 transition"
-                        title="Delete File"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        {meta.totalPages > 1 && (
+          <nav aria-label="Pages" className="mt-4 flex items-center justify-between gap-3">
+            <p className="text-[15px] tabular-nums">{(page - 1) * meta.pageSize + 1} to {Math.min(page * meta.pageSize, meta.total)} of {meta.total} files</p>
+            <div className="flex items-center gap-2 tabular-nums">
+              <button className="icon-btn bg-white" onClick={() => onPageChange(page - 1)} disabled={page <= 1} aria-label="Previous page"><ChevronLeft className="h-5 w-5" /></button>
+              <span className="font-bold px-1">{page} of {meta.totalPages}</span>
+              <button className="icon-btn bg-white" onClick={() => onPageChange(page + 1)} disabled={page >= meta.totalPages} aria-label="Next page"><ChevronRight className="h-5 w-5" /></button>
+            </div>
+          </nav>
         )}
       </div>
 
-      {/* Pagination Bar */}
-      {meta.totalPages > 1 && (
-        <div className="p-3 border-t border-zinc-800 bg-zinc-950/60 flex items-center justify-between text-xs text-zinc-400">
-          <div className="text-[11px] font-mono tabular-nums">
-            Showing <strong className="text-zinc-200">{(page - 1) * meta.pageSize + 1}</strong> to{' '}
-            <strong className="text-zinc-200">{Math.min(page * meta.pageSize, meta.total)}</strong> of{' '}
-            <strong className="text-zinc-200">{meta.total}</strong> files
-          </div>
-
-          <div className="flex items-center gap-1.5 font-mono">
-            <button
-              onClick={() => onPageChange(page - 1)}
-              disabled={page <= 1}
-              className="p-1.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 transition"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <span className="px-2 py-0.5 text-zinc-300 tabular-nums">
-              {page} / {meta.totalPages}
-            </span>
-            <button
-              onClick={() => onPageChange(page + 1)}
-              disabled={page >= meta.totalPages}
-              className="p-1.5 rounded bg-zinc-900 border border-zinc-800 text-zinc-300 hover:bg-zinc-800 disabled:opacity-40 transition"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Rename Dialog Modal */}
-      {renamingFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-in fade-in duration-150">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 max-w-sm w-full space-y-4 shadow-xl">
-            <h3 className="text-sm font-semibold text-zinc-100">Rename File</h3>
-            <div>
-              <label className="text-[11px] text-zinc-400 block mb-1">New Filename</label>
-              <input
-                type="text"
-                value={renameValue}
-                onChange={(e) => setRenameValue(e.target.value)}
-                className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-lg text-xs text-zinc-200 focus:outline-none focus:border-zinc-600"
-                autoFocus
-              />
+      {renaming && (
+        <Sheet title="Rename" onClose={() => setRenaming(null)} width={480}>
+          <form onSubmit={rename} className="space-y-4">
+            <div><label className="label" htmlFor="new-name">New name</label><input id="new-name" autoFocus className="field" value={newName} maxLength={1000} onChange={(e) => setNewName(e.target.value)} onFocus={(e) => e.target.setSelectionRange(0, e.target.value.lastIndexOf('.') > 0 ? e.target.value.lastIndexOf('.') : e.target.value.length)} /></div>
+            {renaming.displayFilename.endsWith('.enc') && !newName.trim().endsWith('.enc') && <Problem>Keep “.enc” at the end. It tells UCSS that this file is locked.</Problem>}
+            {error && <Problem>{error}</Problem>}
+            <div className="flex flex-wrap justify-end gap-3">
+              <button type="button" className="btn btn-plain" onClick={() => setRenaming(null)}>Cancel</button>
+              <button type="submit" className="btn btn-main" disabled={busy || !newName.trim()}>{busy ? 'Renaming' : 'Rename'}</button>
             </div>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                onClick={() => setRenamingFile(null)}
-                className="px-3 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={submitRename}
-                disabled={actionLoading || !renameValue.trim()}
-                className="px-3 py-1.5 rounded-lg bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-semibold disabled:opacity-40 transition"
-              >
-                {actionLoading ? 'Saving...' : 'Rename'}
-              </button>
-            </div>
+          </form>
+        </Sheet>
+      )}
+      {deleting && (
+        <Sheet title="Delete this file?" onClose={() => setDeleting(null)} width={480} tone="bg-crane-pale">
+          <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]"><strong>{deleting.displayFilename}</strong> is removed from {deleting.driveAccountEmail} for good. It does not go to a bin, and nobody can bring it back.</p>
+          {error && <div className="mt-3"><Problem>{error}</Problem></div>}
+          <div className="mt-5 flex flex-wrap justify-end gap-3">
+            <button className="btn btn-plain" onClick={() => setDeleting(null)}>Keep it</button>
+            <button className="btn btn-main" onClick={remove} disabled={busy}><Trash2 className="h-5 w-5" />{busy ? 'Deleting' : 'Delete for good'}</button>
           </div>
-        </div>
+        </Sheet>
       )}
-
-      {/* Delete Confirmation Modal */}
-      {deletingFile && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-in fade-in duration-150">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-5 max-w-sm w-full space-y-4 shadow-xl">
-            <h3 className="text-sm font-semibold text-rose-400">Confirm Deletion</h3>
-            <p className="text-xs text-zinc-400 leading-relaxed">
-              Are you sure you want to delete <strong className="text-zinc-200">{deletingFile.displayFilename}</strong>? The file is permanently removed from Google Drive and its space is freed. This cannot be undone.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                onClick={() => setDeletingFile(null)}
-                className="px-3 py-1.5 rounded-lg text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 transition"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={confirmDelete}
-                disabled={actionLoading}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold disabled:opacity-40 transition"
-              >
-                {actionLoading ? 'Deleting...' : 'Delete File'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* File Preview Modal */}
-      {previewFile && (
-        <FilePreviewModal
-          file={previewFile}
-          onClose={() => setPreviewFile(null)}
-        />
-      )}
-    </div>
+      {preview && <FilePreviewModal file={preview} onClose={() => setPreview(null)} />}
+    </section>
   );
 };
