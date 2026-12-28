@@ -103,7 +103,7 @@ export const AdminHealthModal: React.FC<AdminHealthModalProps> = ({ onClose, onR
             {report.map((line) => <li key={line} className="[overflow-wrap:anywhere]">{line}</li>)}
           </ul>
         )}
-        <div className="flex flex-wrap gap-3">
+        <div className="sheet-actions flex flex-wrap gap-3">
           <button className="btn btn-main" onClick={repair} disabled={busy}><RefreshCw className={`h-5 w-5 ${busy ? 'animate-spin' : ''}`} />{busy ? 'Checking' : 'Check and repair'}</button>
           {isSample && <button className="btn btn-plain" onClick={leaveHanging} disabled={busy}>Leave an upload hanging</button>}
         </div>

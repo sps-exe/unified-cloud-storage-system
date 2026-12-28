@@ -11,10 +11,10 @@ export const StorageOverview: React.FC<{ ships: Ship[] }> = ({ ships }) => {
   const away = ships.length - active.length;
   const cells = [
     { name: 'Whole pool', value: total, note: `${active.length} ${active.length === 1 ? 'drive' : 'drives'}${away > 0 ? `, ${away} more not connected` : ''}` },
-    { name: 'Your files here', value: sum((s) => s.managed), note: 'saved through UCSS', chip: 'linear-gradient(90deg,#12a06b 50%,#ff8fb0 50%)' },
-    { name: 'Other things', value: sum((s) => s.other), note: 'Gmail, Photos and so on', chip: '#8c98b5' },
+    { name: 'Your files here', value: sum((s) => s.managed), note: 'saved through UCSS', chip: 'linear-gradient(90deg,#ff7a4d 33%,#ff8fb0 33% 66%,#4fd3a2 66%)' },
+    { name: 'Other things', value: sum((s) => s.other), note: 'Gmail, Photos and so on', chip: '#b98a5e' },
     { name: 'On the way', value: sum((s) => s.held), note: 'space held for uploads', chip: 'repeating-linear-gradient(135deg,#f0451e 0 4px,#fff 4px 8px)' },
-    { name: 'Free', value: free, note: `${total > 0 ? ((free / total) * 100).toFixed(1) : 0}% of the pool, with the part kept empty`, chip: '#ffe08a' },
+    { name: 'Free', value: free, note: `${total > 0 ? ((free / total) * 100).toFixed(1) : 0}% of the pool, counting what is kept empty`, chip: '#ffe08a' },
   ];
   return (
     <dl className="bg-sea text-white grid grid-cols-2 md:grid-cols-5 gap-x-4 gap-y-4 px-4 sm:px-6 py-5">

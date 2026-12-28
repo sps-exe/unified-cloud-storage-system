@@ -1,6 +1,6 @@
 // Made-up files for sample mode, built in the browser. They are real, openable files.
 
-export interface SampleFile { label: string; size: string; note?: string; make: () => Promise<File> }
+export interface SampleFile { label: string; size: string; /** A stand-in name, for the colour of its button. */ name: string; note?: string; make: () => Promise<File> }
 const MB = 1024 * 1024;
 
 /** Readers ignore bytes after the end of a PNG, so padding gives the picture the size we need. */
@@ -34,12 +34,16 @@ async function tune(name: string, bytes: number): Promise<File> {
   return new File([data.buffer], name, { type: 'audio/wav' });
 }
 
-let copy = 0;
-const named = (base: string, ext: string) => (copy++ ? `${base} ${copy}.${ext}` : `${base}.${ext}`);
+const copies = new Map<string, number>();
+const named = (base: string, ext: string) => {
+  const n = (copies.get(base) ?? 0) + 1;
+  copies.set(base, n);
+  return n > 1 ? `${base} ${n}.${ext}` : `${base}.${ext}`;
+};
 
 export const SAMPLE_FILES: SampleFile[] = [
-  { label: 'Postcard', size: '3 MB', make: () => postcard(named('postcard', 'png'), 3 * MB, '#ffc21a', '#f0451e') },
-  { label: 'Tune', size: '5 MB', make: () => tune(named('harbour tune', 'wav'), 5 * MB) },
-  { label: 'Poster', size: '8 MB', make: () => postcard(named('big poster', 'png'), 8 * MB, '#ff8fb0', '#12a06b') },
-  { label: 'Laptop backup', size: '22 MB', note: 'too big for any one drive', make: async () => new File([new Uint8Array(22 * MB)], 'laptop backup.zip', { type: 'application/zip' }) },
+  { label: 'Postcard', size: '3 MB', name: 'a.png', make: () => postcard(named('postcard', 'png'), 3 * MB, '#ffc21a', '#f0451e') },
+  { label: 'Tune', size: '5 MB', name: 'a.wav', make: () => tune(named('harbour tune', 'wav'), 5 * MB) },
+  { label: 'Poster', size: '8 MB', name: 'a.png', make: () => postcard(named('big poster', 'png'), 8 * MB, '#ff8fb0', '#12a06b') },
+  { label: 'Laptop backup', size: '22 MB', name: 'a.zip', note: 'too big for any one drive', make: async () => new File([new Uint8Array(22 * MB)], 'laptop backup.zip', { type: 'application/zip' }) },
 ];

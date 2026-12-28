@@ -44,11 +44,13 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose, accounts, ini
     : biggest && maxUploadBytes && biggest.file.size > maxUploadBytes ? `${biggest.file.name} is ${formatBytes(biggest.file.size)}. The biggest file allowed here is ${formatBytes(maxUploadBytes)}.`
     : biggest && target && biggest.file.size > Number(target.usableBytes) ? `${biggest.file.name} is ${formatBytes(biggest.file.size)}, but ${driveId === 'auto' ? 'the drive with the most room' : 'this drive'} can take ${formatBytes(target.usableBytes)}. UCSS never cuts a file into pieces.`
     : null;
+  // With several files the ones that fit still go; with one, or none that fits, there is nothing to send.
+  const fits = queue.filter((q) => (!maxUploadBytes || q.file.size <= maxUploadBytes) && (!target || q.file.size <= Number(target.usableBytes))).length;
   const lockProblem = lock && (passphrase.trim().length < 8 ? 'Use at least 8 characters.' : passphrase !== repeat ? 'The two passphrases are not the same yet.' : null);
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (queue.length === 0 || !best || lockProblem) return;
+    if (queue.length === 0 || !best || lockProblem || fits === 0) return;
     onStart(queue.map((q) => ({
       ...q,
       ...(queue.length === 1 && displayName.trim() ? { displayName: displayName.trim() } : {}),
@@ -124,11 +126,11 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose, accounts, ini
             </div>
           </>
         )}
-        {problem && <Problem>{problem}</Problem>}
+        {problem && <Problem>{problem}{fits > 0 && ' It is left out; the others still go.'}</Problem>}
         {queue.length > 0 && (
-          <div className="flex flex-wrap justify-end gap-3">
+          <div className="sheet-actions sheet-end flex flex-wrap justify-end gap-3">
             <button type="button" className="btn btn-plain" onClick={() => setQueue([])}>Pick others</button>
-            <button type="submit" className="btn btn-main" disabled={!best || Boolean(lockProblem)}><Upload className="h-5 w-5" />{queue.length === 1 ? 'Upload it' : `Upload ${queue.length} files`}</button>
+            <button type="submit" className="btn btn-main" disabled={!best || Boolean(lockProblem) || fits === 0}><Upload className="h-5 w-5" />{queue.length === 1 ? 'Upload it' : `Upload ${queue.length} files`}</button>
           </div>
         )}
       </form>

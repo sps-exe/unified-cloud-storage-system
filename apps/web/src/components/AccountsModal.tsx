@@ -115,7 +115,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({ onClose, accounts,
                     <span className={`text-sm font-bold ${on ? 'text-go' : 'text-crane-deep'}`}>{STATUS[a.status] ?? a.status}</span>
                   </div>
                   <div className="mt-2.5 h-4 flex border-2 border-ink bg-[#ffe08a]" aria-hidden>
-                    {bar(Number(a.quotaUsedBytes) - managed, '#8c98b5')}{bar(managed, on ? hullColor(i) : '#c3cde0')}
+                    {bar(Number(a.quotaUsedBytes) - managed, '#b98a5e')}{bar(managed, on ? hullColor(i) : '#c3cde0')}
                     {bar(Number(a.reservedBytes), 'repeating-linear-gradient(135deg,#f0451e 0 4px,#fff 4px 8px)')}
                   </div>
                   <p className="mt-2 text-sm leading-relaxed">

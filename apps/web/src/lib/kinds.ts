@@ -1,7 +1,11 @@
 import { File, FileArchive, FileAudio, FileImage, FileText, FileVideo, Lock } from '../components/icons';
 
+const mimeByName = (name: string) =>
+  /\.(png|jpe?g|gif|webp|svg)$/i.test(name) ? 'image/x' : /\.(mp4|mov|webm|mkv|iso)$/i.test(name) ? 'video/x' : /\.(wav|mp3|m4a|flac|ogg)$/i.test(name) ? 'audio/x'
+  : /\.(zip|tar|7z|rar|gz)$/i.test(name) ? 'application/zip' : /\.(pdf|txt|md|docx?|json)$/i.test(name) ? 'text/x' : '';
+
 /** Each kind of file has its own container colour, everywhere in the app. */
-export function kindOf(name: string, mime = '') {
+export function kindOf(name: string, mime = mimeByName(name)) {
   if (name.endsWith('.enc')) return { label: 'Locked file', color: '#101b3a', text: '#ffffff', Icon: Lock };
   if (mime.startsWith('image/')) return { label: 'Image', color: '#ff8fb0', text: '#101b3a', Icon: FileImage };
   if (mime.startsWith('video/')) return { label: 'Video', color: '#ff7a4d', text: '#101b3a', Icon: FileVideo };

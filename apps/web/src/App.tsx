@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { api, formatBytes, isOffline, SIGNED_OUT, type PublicConfig } from './lib/api';
+import { api, formatBytes, isOffline, RequestError, SIGNED_OUT, type PublicConfig } from './lib/api';
 import { extractFilesFromDataTransfer, type QueuedFile } from './lib/file-tree';
-import { hullColor } from './lib/kinds';
+import { hullColor, kindOf } from './lib/kinds';
 import { SAMPLE_FILES } from './lib/sample-files';
 import { useUploads } from './lib/use-uploads';
 import { ToastProvider, useToast } from './components/Toast';
@@ -22,6 +22,13 @@ import { Plus, Upload } from './components/icons';
 import type { FileDto, DriveAccountDetailDto, PaginationMeta } from '@ucss/shared';
 
 interface Profile { email: string; isSample: boolean }
+
+/** The server sends codes, never text, so a crafted link cannot put its own words on the page. */
+const CONNECT_ERRORS: Record<string, string> = {
+  cancelled: 'The Google connection was cancelled.',
+  expired: 'That Google connection ran out of time or was started in another browser. Press Connect again, here.',
+  failed: 'Google did not finish the connection. Try again.',
+};
 
 function DashboardApp() {
   const toast = useToast();
@@ -48,6 +55,9 @@ function DashboardApp() {
   const [uploadFiles, setUploadFiles] = useState<QueuedFile[] | null>(null);
   const [dragging, setDragging] = useState(false);
   const [story, setStory] = useState<Story | null>(null);
+  const [cargo, setCargo] = useState<Record<string, Array<{ color: string; bytes: number }>>>({});
+  const [settled, setSettled] = useState(0); // the last upload the crane has finished showing
+  const connected = useRef<string | null>(null);
 
   const noticeFailure = useCallback((error: unknown) => { if (isOffline(error)) setConnectionLost(true); }, []);
 
@@ -59,8 +69,9 @@ function DashboardApp() {
       setConnectionLost(false);
     } catch (error) {
       noticeFailure(error);
-      // A rejected login clears the token; a network problem must not sign anyone out.
-      setSession((was) => (!api.getToken() ? 'out' : was === 'in' ? 'in' : 'offline'));
+      // A rejected login clears the token; a network or server problem must not sign anyone out.
+      const down = error instanceof RequestError && (error.status === 0 || error.status >= 500);
+      setSession((was) => (!api.getToken() ? 'out' : was === 'in' ? 'in' : down ? 'offline' : 'out'));
     }
   }, [noticeFailure]);
 
@@ -68,6 +79,14 @@ function DashboardApp() {
     const { data } = await api.request<DriveAccountDetailDto[]>('/api/accounts');
     setAccounts(data);
     return data;
+  }, []);
+
+  // The newest hundred files give the containers on the ships their colours.
+  const fetchCargo = useCallback(async () => {
+    const { data } = await api.request<FileDto[]>('/api/files?pageSize=100&sortBy=createdAt&sortOrder=desc');
+    const next: Record<string, Array<{ color: string; bytes: number }>> = {};
+    for (const f of data) (next[f.driveAccountId] ??= []).unshift({ color: kindOf(f.displayFilename, f.mimeType).color, bytes: Number(f.sizeBytes) });
+    setCargo(next);
   }, []);
 
   const latestFetch = useRef(0);
@@ -99,8 +118,9 @@ function DashboardApp() {
   const refreshAll = useCallback(() => {
     void fetchProfile();
     fetchAccounts().catch(noticeFailure);
+    fetchCargo().catch(noticeFailure);
     void latest.current();
-  }, [fetchProfile, fetchAccounts, noticeFailure]);
+  }, [fetchProfile, fetchAccounts, fetchCargo, noticeFailure]);
 
   const loadStart = useCallback(() => {
     if (api.getToken() || api.getRefreshToken()) void fetchProfile();
@@ -113,9 +133,9 @@ function DashboardApp() {
     const params = new URLSearchParams(window.location.search);
     const connectError = params.get('connect_error');
     if (params.get('connected') === 'true') {
-      setStory({ tone: 'good', what: `${params.get('email') ?? 'Your Google Drive'} joined the pool.`, why: 'Its free space now counts for every file you add. UCSS can only see files it puts there itself.', without: 'You would sign in to this account separately to use its space.' });
+      connected.current = params.get('email');
     } else if (connectError) {
-      toast.error(connectError);
+      toast.error(CONNECT_ERRORS[connectError] ?? CONNECT_ERRORS.failed!);
     }
     if (params.has('connected') || connectError) window.history.replaceState({}, '', window.location.pathname);
 
@@ -131,8 +151,16 @@ function DashboardApp() {
   }, []);
 
   useEffect(() => {
-    if (session === 'in') fetchAccounts().catch(noticeFailure);
-  }, [session, fetchAccounts, noticeFailure]);
+    if (session !== 'in') return;
+    fetchAccounts().catch(noticeFailure);
+    fetchCargo().catch(noticeFailure);
+  }, [session, fetchAccounts, fetchCargo, noticeFailure]);
+  // Only a drive that really is in the pool is announced; the address alone proves nothing.
+  useEffect(() => {
+    if (!connected.current || !accounts?.some((a) => a.googleEmail === connected.current)) return;
+    setStory({ tone: 'good', what: `${connected.current} joined the pool.`, why: 'Its free space now counts for every file you add. UCSS can only see files it puts there itself.', without: 'You would sign in to this account separately to use its space.' });
+    connected.current = null;
+  }, [accounts]);
   useEffect(() => {
     if (session === 'in') void fetchFiles();
   }, [session, fetchFiles]);
@@ -173,7 +201,7 @@ function DashboardApp() {
   const signOut = async () => {
     try {
       if (isSample) await api.request('/api/sample', { method: 'DELETE' });
-      await api.request('/api/auth/logout', { method: 'POST' });
+      await api.request('/api/auth/logout', { method: 'POST', body: JSON.stringify({ refreshToken: api.getRefreshToken() }) });
     } catch {
       // The tokens below are removed either way.
     }
@@ -207,7 +235,8 @@ function DashboardApp() {
     kept: Number(a.keptFreeBytes),
     usable: Number(a.usableBytes),
     active: a.status === 'ACTIVE',
-  })), [accounts]);
+    cargo: cargo[a.id],
+  })), [accounts, cargo]);
 
   if (session === 'loading' || (session === 'out' && !configReady)) {
     return <div className="min-h-dvh bg-signal grid place-items-center" role="status" aria-label="Opening UCSS"><Logo className="h-20 w-20 animate-pulse" /></div>;
@@ -229,56 +258,64 @@ function DashboardApp() {
     );
   }
 
+  const openDrives = () => { setDialog('accounts'); fetchAccounts().catch(noticeFailure); };
+  const noDrive = accounts !== null && ships.length === 0;
+  // "1 file saved" waits for the crane, so the words never run ahead of the picture.
+  const carrying = !uploads.state.running && uploads.state.failures.length === 0 && uploads.job?.stage === 'done' && settled < uploads.job.id;
   const active = ships.filter((s) => s.active).length;
   const usable = ships.filter((s) => s.active).reduce((sum, s) => sum + s.usable, 0);
 
   return (
     <div className="min-h-dvh flex flex-col">
       <Navbar userEmail={profile.email} isSample={isSample} activeAccountsCount={active}
-        onOpenAccounts={() => setDialog('accounts')} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onLogout={signOut} />
+        onOpenAccounts={openDrives} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onLogout={signOut} />
       {connectionLost && (
         <div role="alert" className="bg-crane-deep text-white px-4 sm:px-6 py-2 flex flex-wrap items-center gap-x-4 text-[15px] font-semibold">
           UCSS cannot be reached. You are looking at what was here before.<button className="underline underline-offset-4 min-h-[44px]" onClick={refreshAll}>Try again</button>
         </div>
       )}
       {isSample && (
-        <div className="bg-white px-4 sm:px-6 py-1.5 flex flex-wrap items-center gap-x-4 text-[15px]">
-          <p className="mr-auto py-1"><strong>Sample mode.</strong> The drives are pretend. Everything else is the real UCSS. It is thrown away when you leave.</p>
-          {config?.registrationOpen && <button className="font-bold underline underline-offset-4 decoration-2 min-h-[44px]" onClick={signOut}>Leave and use my own drives</button>}
+        <div className="bg-white px-4 sm:px-6 py-1 flex flex-wrap items-center justify-between gap-x-4 text-[15px]">
+          <p className="py-1"><strong>Sample mode.</strong><span className="hidden sm:inline"> Pretend drives, real UCSS.</span><span className="hidden md:inline"> It is thrown away when you leave.</span></p>
+          {config?.registrationOpen && <button className="font-bold underline underline-offset-4 decoration-2 min-h-[44px]" onClick={signOut}>Use my own drives</button>}
         </div>
       )}
 
       <main className="grow">
         <section aria-label="Your drives" className="bg-signal">
-          <div className="px-4 sm:px-6 pt-5 flex flex-wrap items-end gap-x-8 gap-y-4">
+          <div className="px-4 sm:px-6 pt-3 sm:pt-5 flex flex-wrap items-end gap-x-8 gap-y-3">
             <div className="mr-auto">
-              <h1 className="text-[clamp(44px,7vw,96px)] !leading-[0.9]">{accounts === null ? 'One moment' : active > 0 ? `Room for ${formatBytes(usable)}` : ships.length > 0 ? 'No drive connected' : 'No drive yet'}</h1>
-              <p className="mt-2 text-[17px] font-medium">{active > 0 ? `on ${active} ${active === 1 ? 'drive' : 'drives'}, used as one. The biggest single file that fits now is ${formatBytes(Math.max(...ships.filter((s) => s.active).map((s) => s.usable)))}.` : ships.length > 0 ? 'Your files are still on their drives. Open Drives and press “Connect again”.' : 'Connect a Google Drive and its free space appears here.'}</p>
+              <h1 className="text-[clamp(40px,6.4vw,88px)] !leading-[0.9]">{accounts === null ? 'One moment' : active > 0 ? `Room for ${formatBytes(usable)}` : ships.length > 0 ? 'No drive connected' : 'No drive yet'}</h1>
+              <p className="mt-1.5 text-[15px] sm:text-[17px] font-medium leading-snug">{active > 0 ? `on ${active} ${active === 1 ? 'drive' : 'drives'}. Biggest single file that fits: ${formatBytes(Math.max(...ships.filter((s) => s.active).map((s) => s.usable)))}.` : ships.length > 0 ? 'Your files are still on their drives. Open Drives and press “Connect again”.' : 'Connect a Google Drive and it sails in here as a ship.'}</p>
             </div>
-            <div className="flex flex-wrap gap-3 pb-1">
+            <div className="flex flex-wrap gap-2 sm:gap-3 pb-1">
               {active > 0 && <button className="btn btn-main" onClick={() => setUploadFiles([])}><Upload className="h-5 w-5" />Add files</button>}
-              <button className={`btn ${active > 0 ? 'btn-plain' : 'btn-main'}`} onClick={() => setDialog('accounts')}><Plus className="h-5 w-5" />Add a drive</button>
+              <button className={`btn ${active > 0 ? 'btn-plain' : 'btn-main'}`} onClick={openDrives}><Plus className="h-5 w-5" />Add a drive</button>
             </div>
           </div>
-          <div className="h-[300px] sm:h-[320px] mt-1">
-            <Harbour ships={ships} job={uploads.job} selectedId={selectedAccount}
-              onPickShip={(id) => { setSelectedAccount(id === selectedAccount ? '' : id); setPage(1); }}
-              onSettled={(id) => { const told = uploads.storyOf(id); if (told) setStory(told); }} />
-          </div>
-          {isSample && (
-            <div className="bg-sea-deep text-white px-4 sm:px-6 py-4 flex flex-wrap items-center gap-2.5">
-              <span className="font-bold text-lg mr-2 w-full sm:w-auto">Send a made-up file</span>
-              {SAMPLE_FILES.map((f) => (
-                <button key={f.label} className="btn bg-white text-ink hover:bg-signal !px-4" onClick={async () => { const file = await f.make(); void uploads.start([{ file, relativePath: file.name }]); }}>
-                  {f.label}, {f.size}{f.note && <span className="hidden md:inline font-normal">({f.note})</span>}
-                </button>
-              ))}
+          {isSample && active > 0 && (
+            <div className="px-4 sm:px-6 pt-3 grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2" role="group" aria-label="Send a made-up file">
+              <span className="col-span-2 font-extrabold text-[17px] lg:mr-1">Send a made-up file</span>
+              {SAMPLE_FILES.map((f) => {
+                const kind = kindOf(f.name);
+                return (
+                  <button key={f.label} className="btn border-2 border-ink !px-2 sm:!px-4 !justify-start sm:!justify-center hover:brightness-110 !whitespace-normal text-left leading-tight" style={{ background: kind.color, color: kind.text }}
+                    onClick={async () => { const file = await f.make(); void uploads.start([{ file, relativePath: file.name }]); }}>
+                    <kind.Icon className="h-5 w-5 shrink-0" /><span>{f.label}, {f.size}{f.note && <span className="hidden xl:inline font-medium"> ({f.note})</span>}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
+          <div className="h-[390px] sm:h-[480px] mt-2">
+            <Harbour ships={ships} job={uploads.job} selectedId={selectedAccount} onAdd={noDrive ? openDrives : undefined}
+              onPickShip={(id) => { setSelectedAccount(id === selectedAccount ? '' : id); setPage(1); }}
+              onSettled={(id) => { setSettled(id); const told = uploads.storyOf(id); if (told) setStory(told); }} />
+          </div>
         </section>
-        <UploadBar state={uploads.state} onStop={uploads.stop} onRetry={uploads.retry} onDismiss={uploads.dismiss} />
+        {!carrying && <UploadBar state={uploads.state} onStop={uploads.stop} onRetry={uploads.retry} onDismiss={uploads.dismiss} />}
         {story && <StoryStrip story={story} />}
-        <StorageOverview ships={ships} />
+        {ships.length > 0 && <StorageOverview ships={ships} />}
 
         <FileManager files={files} meta={meta} accounts={accounts ?? []}
           search={search} onSearchChange={(val) => { setSearch(val); setPage(1); }}

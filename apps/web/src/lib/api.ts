@@ -138,8 +138,16 @@ class ApiClient {
 
   /** Hands the file to the browser's own downloader, so large files go to disk instead of memory. */
   async download(fileId: string): Promise<void> {
+    const url = await this.fileUrl(fileId, 'download');
+    // Ask for one byte first: a plain link would save the server's error message as a file.
+    const probe = await fetch(url, { headers: { Range: 'bytes=0-0' } }).catch(() => { throw new RequestError(OFFLINE, 'OFFLINE', 0); });
+    if (!probe.ok && probe.status !== 416) {
+      const body = (await probe.json().catch(() => null)) as ApiError | null;
+      throw new RequestError(body?.error.message ?? `The drive did not answer (${probe.status}).`, body?.error.code ?? 'REQUEST_FAILED', probe.status);
+    }
+    void probe.body?.cancel();
     const a = document.createElement('a');
-    a.href = await this.fileUrl(fileId, 'download');
+    a.href = url;
     a.download = '';
     document.body.appendChild(a);
     a.click();
@@ -200,7 +208,9 @@ export function formatBytes(bytesStr: string | number | bigint): string {
     const k = 1024;
     const sizes = ['B', 'KB', 'MB', 'GB', 'TB'];
     const i = Math.min(sizes.length - 1, Math.max(0, Math.floor(Math.log(bytes) / Math.log(k))));
-    return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    const value = bytes / Math.pow(k, i);
+    // Short numbers read at a glance: "43 MB", "4.3 GB".
+    return parseFloat(value.toFixed(i === 0 ? 0 : i >= 3 || value < 10 ? 1 : 0)) + ' ' + sizes[i];
   } catch {
     return '0 B';
   }

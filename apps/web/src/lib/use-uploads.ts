@@ -45,20 +45,23 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
   const stories = useRef(new Map<number, Story>());
   const queue = useRef<UploadItem[]>([]);
   const running = useRef(false);
+  const skipped = useRef<UploadItem[]>([]); // queued when Stop was pressed
   const abort = useRef(new AbortController());
   const nextJob = useRef(1);
   const patch = (p: Partial<UploadState>) => setState((s) => ({ ...s, ...p }));
 
-  const sendOne = async (item: UploadItem): Promise<{ file: FileDto; story: Story }> => {
+  const sendOne = async (item: UploadItem): Promise<{ story: Story }> => {
     const id = nextJob.current++;
     const plainName = item.displayName?.trim() || item.relativePath;
     const name = item.passphrase && !plainName.endsWith('.enc') ? `${plainName}.enc` : plainName;
     patch({ name, fraction: 0, driveName: undefined });
-    let current: Job = { id, name: name.split('/').pop()!, size: item.file.size, color: kindOf(name, item.file.type).color, stage: 'moving' };
+    const kind = kindOf(name, item.file.type || undefined);
+    let current: Job = { id, name: name.split('/').pop()!, label: kind.label.replace(' file', ''), color: kind.color, text: kind.text, picked: Boolean(item.driveId), stage: 'moving' };
     setJob(current);
     const update = (p: Partial<Job>) => { current = { ...current, ...p }; setJob(current); };
 
     let heldFor = '';
+    let planned: Story | undefined;
     try {
       if (maxUploadBytes && item.file.size > maxUploadBytes) {
         throw new RequestError(`${item.file.name} is ${formatBytes(item.file.size)}. The biggest file allowed here is ${formatBytes(maxUploadBytes)}.`, 'FILE_TOO_LARGE', 413);
@@ -91,6 +94,7 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
           : `${short(slot.googleEmail)} had the most room: ${formatBytes(room?.usableBytes ?? 0)}.${others.length ? ` The others: ${others.join(', ')}.` : ' It is your only drive so far.'}`,
         without: 'You would open every Google account, compare the free space yourself, and later try to remember which one has the file.',
       };
+      planned = story;
       if (queue.current.length === 0) tell({ ...story, tone: 'plain', what: `${current.name} (${formatBytes(file.size)}) is on its way to the ${short(slot.googleEmail)} drive.` });
 
       const form = new FormData();
@@ -99,15 +103,26 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
       form.append('uploadOperationId', slot.uploadOperationId);
       form.append('displayFilename', name);
       form.append('file', file);
-      const saved = await uploadWithProgress<FileDto>('/api/files/upload', form, (fraction) => patch({ fraction }), abort.current.signal);
+      await uploadWithProgress<FileDto>('/api/files/upload', form, (fraction) => patch({ fraction }), abort.current.signal);
       stories.current.set(id, story);
       update({ stage: 'done' });
-      return { file: saved, story };
+      return { story };
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Upload failed';
+      let message = error instanceof Error ? error.message : 'Upload failed';
       const code = error instanceof RequestError ? error.code : '';
-      // If the request never reached the server, it still holds the space. Does nothing when the file did arrive.
-      if (heldFor) await api.request(`/api/files/${heldFor}/cancel`, { method: 'POST' }).catch(() => undefined);
+      if (heldFor && code === 'STOPPED') {
+        // Tell the server Stop was meant, and hear whether it came in time.
+        const answer = await api.request<{ saved: boolean }>(`/api/files/${heldFor}/cancel?stop=1`, { method: 'POST' }).then((r) => r.data, () => null);
+        if (answer?.saved && planned) {
+          stories.current.set(id, { ...planned, what: `Stop came too late: ${planned.what}` });
+          update({ stage: 'done' });
+          return { story: planned };
+        }
+        if (!answer) message = 'You stopped it, but UCSS could not be reached to confirm. Look in your files.';
+      } else if (heldFor) {
+        // If the request never reached the server, it still holds the space. Does nothing when the file did arrive.
+        await api.request(`/api/files/${heldFor}/cancel`, { method: 'POST' }).catch(() => undefined);
+      }
       const waiting = code === 'OFFLINE' || code === 'STOPPED';
       stories.current.set(id, {
         tone: 'bad',
@@ -134,9 +149,12 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
     setState({ ...IDLE, running: true, total: items.length });
     const failures: Failure[] = [];
     let finished = 0;
-    while (queue.current.length > 0) {
-      const item = queue.current.shift()!;
-      if (abort.current.signal.aborted) { failures.push({ item, message: 'Not sent, because you stopped.' }); continue; }
+    while (queue.current.length > 0 || skipped.current.length > 0) {
+      failures.push(...skipped.current.splice(0).map((item) => ({ item, message: 'Not sent, because you stopped.' })));
+      const item = queue.current.shift();
+      if (!item) { patch({ failures: [...failures] }); break; }
+      // Files added after a Stop are wanted, so they get a fresh start.
+      if (abort.current.signal.aborted) abort.current = new AbortController();
       try {
         await sendOne(item);
         finished++;
@@ -156,7 +174,7 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
     state,
     job,
     start,
-    stop: () => abort.current.abort(),
+    stop: () => { skipped.current.push(...queue.current.splice(0)); abort.current.abort(); },
     dismiss: () => setState(IDLE),
     retry: () => { const again = state.failures.map((f) => f.item); setState(IDLE); void start(again); },
     storyOf: (jobId: number) => stories.current.get(jobId),

@@ -38,6 +38,14 @@ const KINDS = [
   { label: 'Audio', value: 'audio/' },
 ];
 
+/** An empty pallet: the place where the first container will stand. */
+const EmptyPallet = () => (
+  <svg viewBox="0 0 160 90" className="mx-auto mb-4 h-20" aria-hidden>
+    <rect x="30" y="8" width="100" height="56" rx="3" fill="none" stroke="#101b3a" strokeWidth="3" strokeDasharray="8 7" />
+    <path d="M14 68h132v7H14zM22 75h16v10H22zM72 75h16v10H72zM122 75h16v10h-16z" fill="#ffc21a" stroke="#101b3a" strokeWidth="3" />
+  </svg>
+);
+
 export const FileManager: React.FC<FileManagerProps> = ({
   files, meta, accounts, search, onSearchChange, selectedAccount, onAccountChange, selectedMime, onMimeChange,
   sortBy, sortOrder, onSortChange, page, onPageChange, onOpenUpload, onRefresh, tell, isLoading,
@@ -73,7 +81,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
   const download = (file: FileDto) => {
     api.download(file.id)
       .then(() => toast.info(`Fetching ${file.displayFilename} from ${file.driveAccountEmail}`))
-      .catch((err) => toast.error(`Download failed. ${err.message}`));
+      .catch((err) => { toast.error(`Download failed. ${err.message}`); onRefresh(); });
   };
   const attempt = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -117,14 +125,14 @@ export const FileManager: React.FC<FileManagerProps> = ({
       <div>
         <div className="flex flex-wrap items-center gap-3">
           <h2 id="files-title" className="text-4xl mr-auto">Your files</h2>
-          <div className="relative w-full sm:w-80 order-last sm:order-none">
+          {accounts.length > 0 && <><div className="relative w-full sm:w-80 order-last sm:order-none">
             <Search className="absolute left-3.5 top-3 h-5 w-5" />
             <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Search every drive at once" aria-label="Search every drive at once" className="field !pl-11" maxLength={200} />
           </div>
-          <button onClick={onOpenUpload} className="btn btn-main"><Upload className="h-5 w-5" />Add files</button>
+          <button onClick={onOpenUpload} className="btn btn-main"><Upload className="h-5 w-5" />Add files</button></>}
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
+        {accounts.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-3">
           <div className="flex gap-1.5 overflow-x-auto max-w-full py-1 px-0.5 mr-auto" role="group" aria-label="Kind of file">
             {KINDS.map((k) => (
               <button key={k.label} aria-pressed={selectedMime === k.value} onClick={() => onMimeChange(k.value)}
@@ -144,7 +152,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
             <option value="size-desc">Biggest first</option>
             <option value="size-asc">Smallest first</option>
           </select>
-        </div>
+        </div>}
 
         {files.length === 0 ? (
           <div className="mt-5 bg-white rounded-lg px-6 py-14 text-center">
@@ -156,6 +164,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
               </>
             ) : (
               <>
+                <EmptyPallet />
                 <p className="display text-3xl">No files yet</p>
                 <p className="note mt-2">{accounts.length === 0 ? 'Connect a drive first, then add a file.' : 'Add one and watch where it goes. You can also drop files anywhere on this page.'}</p>
               </>
@@ -170,13 +179,13 @@ export const FileManager: React.FC<FileManagerProps> = ({
                 <li key={file.id} className="grid grid-cols-[auto_1fr] lg:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 sm:gap-x-4 px-3 sm:px-4 py-2.5">
                   <span className="h-11 w-14 grid place-items-center border-2 border-ink rounded-sm" title={kind.label} style={{ color: kind.text, backgroundColor: kind.color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 2px,transparent 2px 9px)' }}><kind.Icon className="h-5 w-5" /></span>
                   <div className="min-w-0">
-                    <button onClick={() => setPreview(file)} className="block max-w-full truncate text-left font-bold text-[16px] hover:underline underline-offset-4 decoration-2 min-h-[28px]" title={file.displayFilename}>{file.displayFilename}</button>
+                    <button onClick={() => setPreview(file)} className="block max-w-full text-left font-bold text-[16px] hover:underline underline-offset-4 decoration-2 py-1.5 line-clamp-2 sm:line-clamp-1 [overflow-wrap:anywhere]" title={file.displayFilename}>{file.displayFilename}</button>
                     <p className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm text-ink-soft">
                       <span className="tabular-nums">{formatBytes(file.sizeBytes)}</span>
                       <span className="inline-flex items-center gap-1.5 min-w-0"><span className="h-3 w-4 border border-ink shrink-0" style={{ background: hullColor(index) }} /><span className="truncate max-w-[210px]" title={file.driveAccountEmail}>{file.driveAccountEmail}</span></span>
                       <span>{new Date(file.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</span>
                       {file.checksumSha256 && (
-                        <button className="hidden md:inline-flex items-center gap-1 hover:text-ink hover:underline" onClick={() => copyHash(file.checksumSha256!)} title="Copy the fingerprint (SHA-256) of this file">
+                        <button className="hidden md:inline-flex items-center gap-1 min-h-[28px] hover:text-ink hover:underline" onClick={() => copyHash(file.checksumSha256!)} title="Copy the fingerprint (SHA-256) of this file">
                           fingerprint {file.checksumSha256.slice(0, 8)}{copied === file.checksumSha256 ? <Check className="h-3.5 w-3.5 text-go" /> : <Copy className="h-3.5 w-3.5" />}
                         </button>
                       )}
@@ -210,7 +219,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
       {renaming && (
         <Sheet title="Rename" onClose={() => setRenaming(null)} width={480}>
           <form onSubmit={rename} className="space-y-4">
-            <div><label className="label" htmlFor="new-name">New name</label><input id="new-name" autoFocus className="field" value={newName} maxLength={1000} onChange={(e) => setNewName(e.target.value)} onFocus={(e) => e.target.setSelectionRange(0, e.target.value.lastIndexOf('.') > 0 ? e.target.value.lastIndexOf('.') : e.target.value.length)} /></div>
+            <div><label className="label" htmlFor="new-name">New name</label><input id="new-name" data-autofocus className="field" value={newName} maxLength={1000} onChange={(e) => setNewName(e.target.value)} onFocus={(e) => e.target.setSelectionRange(0, e.target.value.lastIndexOf('.') > 0 ? e.target.value.lastIndexOf('.') : e.target.value.length)} /></div>
             {renaming.displayFilename.endsWith('.enc') && !newName.trim().endsWith('.enc') && <Problem>Keep “.enc” at the end. It tells UCSS that this file is locked.</Problem>}
             {error && <Problem>{error}</Problem>}
             <div className="flex flex-wrap justify-end gap-3">
@@ -230,7 +239,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
           </div>
         </Sheet>
       )}
-      {preview && <FilePreviewModal file={preview} onClose={() => setPreview(null)} />}
+      {preview && <FilePreviewModal file={preview} onClose={() => setPreview(null)} onTrouble={onRefresh} />}
     </section>
   );
 };

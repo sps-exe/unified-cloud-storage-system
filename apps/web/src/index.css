@@ -25,6 +25,10 @@
   .note { @apply text-sm leading-relaxed text-ink-soft; }
 }
 
+/* The buttons of a tall dialog stay at its bottom edge, so they are never below the fold. */
+.sheet-actions { position: sticky; bottom: -1.25rem; z-index: 2; margin-inline: -1.25rem; padding: 0.75rem 1.25rem; background: #fff; border-top: 2px solid #d3dcea; }
+.sheet-end { margin-bottom: -1.25rem; }
+
 /* Dialogs are native <dialog>: focus stays inside and Esc closes them. */
 .sheet { @apply p-0 m-auto rounded-xl bg-white text-ink w-[min(100%-24px,var(--w,560px))] max-h-[min(92dvh,860px)] overflow-hidden; }
 .sheet[open] { display: flex; flex-direction: column; animation: sheet-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }

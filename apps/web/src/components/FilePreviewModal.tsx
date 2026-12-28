@@ -31,7 +31,7 @@ function viewOf(name: string, mime: string): View {
   return 'none';
 }
 
-export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void }> = ({ file, onClose }) => {
+export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void; /** A drive refused: the page should look at its drives again. */ onTrouble: () => void }> = ({ file, onClose, onTrouble }) => {
   const toast = useToast();
   const locked = file.displayFilename.endsWith('.enc');
   const [opened, setOpened] = useState<{ url: string; name: string; mime: string } | null>(null);
@@ -64,7 +64,7 @@ export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void }> 
         return res.text();
       })
       .then((t) => current && setText(t))
-      .catch((err) => current && setError(err.message));
+      .catch((err) => { if (!current) return; setError(err.message); onTrouble(); });
     return () => { current = false; };
   }, [view, url, cut, opened]);
 
@@ -74,7 +74,7 @@ export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void }> 
   const explain = () => {
     if (!url || opened) return setError('This browser cannot show this file. Download it to open it with another program.');
     fetch(url, { headers: { Range: 'bytes=0-0' } })
-      .then(async (res) => setError(res.ok ? 'This browser cannot show this file. Download it to open it with another program.' : (await res.json()).error.message))
+      .then(async (res) => { setError(res.ok ? 'This browser cannot show this file. Download it to open it with another program.' : (await res.json()).error.message); if (!res.ok) onTrouble(); })
       .catch(() => setError('The drive did not answer. Try again in a moment.'));
   };
 
@@ -110,7 +110,7 @@ export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void }> 
               <h3 className="text-2xl">This file is locked</h3>
               <p className="mt-1.5 text-[15px] leading-snug">Your browser scrambled it before the upload. Type the passphrase to open it here. The passphrase is not sent anywhere.</p>
             </div>
-            <div><label className="label !text-white" htmlFor="unlock">Passphrase</label><input id="unlock" type="password" autoFocus autoComplete="off" className="field" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></div>
+            <div><label className="label !text-white" htmlFor="unlock">Passphrase</label><input id="unlock" type="password" data-autofocus autoComplete="off" className="field" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></div>
             <button type="submit" className="btn bg-signal text-ink hover:bg-white w-full" disabled={busy || !passphrase.trim()}>{busy ? <RefreshCw className="h-5 w-5 animate-spin" /> : <Key className="h-5 w-5" />}{busy ? 'Unlocking' : 'Unlock'}</button>
           </form>
         )}
@@ -142,14 +142,14 @@ export const FilePreviewModal: React.FC<{ file: FileDto; onClose: () => void }> 
         {!error && !url && !locked && view !== 'none' && view !== 'text' && <p className="note">Opening</p>}
       </div>
 
-      <div className="mt-5 pt-4 border-t-2 border-quay flex flex-wrap items-center gap-3">
+      <div className="mt-5 sheet-actions sheet-end flex flex-wrap items-center gap-3">
         {file.checksumSha256 && (
           <button className="btn btn-quiet !whitespace-normal text-left mr-auto text-sm" onClick={() => copy(file.checksumSha256!)} title={`SHA-256: ${file.checksumSha256}`}>
             {copied === file.checksumSha256 ? <Check className="h-4 w-4 shrink-0" /> : <Copy className="h-4 w-4 shrink-0" />}{copied === file.checksumSha256 ? 'Fingerprint copied' : 'Copy fingerprint (SHA-256)'}
           </button>
         )}
         {opened && <a className="btn btn-main" href={opened.url} download={opened.name.split('/').pop()}><Download className="h-5 w-5" />Save unlocked file</a>}
-        <button className={`btn ${opened ? 'btn-plain' : 'btn-main'}`} onClick={() => api.download(file.id).catch((err) => toast.error(`Download failed. ${err.message}`))}><Download className="h-5 w-5" />{locked ? 'Download locked file' : 'Download'}</button>
+        <button className={`btn ${opened ? 'btn-plain' : 'btn-main'}`} onClick={() => api.download(file.id).catch((err) => { toast.error(`Download failed. ${err.message}`); onTrouble(); })}><Download className="h-5 w-5" />{locked ? 'Download locked file' : 'Download'}</button>
       </div>
     </Sheet>
   );

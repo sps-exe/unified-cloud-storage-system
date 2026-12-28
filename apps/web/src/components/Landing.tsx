@@ -2,19 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Harbour, type Job, type Ship } from './Harbour';
 import { Logo } from './Logo';
 import { formatBytes } from '../lib/api';
-import { hullColor } from '../lib/kinds';
+import { hullColor, kindOf } from '../lib/kinds';
 import { Eye, Folder, Lock, Search, ShieldCheck } from './icons';
 
 const GB = 1024 ** 3;
-const START = [['personal', 9.5], ['college', 11.2], ['old phone', 6.8]] as const;
+const START = [['personal', 4.5], ['college', 7.6], ['old phone', 1.2]] as const;
 const SENDS = [
-  { label: 'a holiday video', name: 'holiday.mp4', size: 2.4 * GB, color: '#ff7a4d' },
-  { label: 'a photo album', name: 'album.zip', size: 1.6 * GB, color: '#ffffff' },
-  { label: 'a big game', name: 'game.iso', size: 3.6 * GB, color: '#4fd3a2' },
+  { label: 'Video', name: 'holiday.mp4', size: 2.4 * GB },
+  { label: 'Photos', name: 'album.png', size: 1.6 * GB },
+  { label: 'Game', name: 'game.bin', size: 3.6 * GB },
 ];
+/** Colourful containers already aboard, so the first look says "these ships carry files". */
+const ABOARD = [['a.png', 'a.mp4', 'a.wav'], ['a.pdf', 'a.zip'], ['a.wav', 'a.png', 'a.mp4', 'a.pdf']];
 const ship = (name: string, used: number, i: number): Ship => {
   const limit = 15 * GB, kept = 0.5 * GB;
-  return { id: name, name, color: hullColor(i), limit, other: used * GB, managed: 0, held: 0, kept, usable: limit - used * GB - kept, active: true };
+  const cargo = ABOARD[i]!.map((f) => ({ color: kindOf(f).color, bytes: 1.2 * GB }));
+  const managed = cargo.length * 1.2 * GB;
+  return { id: name, name, color: hullColor(i), limit, other: used * GB, managed, held: 0, kept, usable: limit - used * GB - managed - kept, active: true, cargo };
 };
 
 interface LandingProps {
@@ -31,6 +35,7 @@ function useDemo() {
   const [ships, setShips] = useState<Ship[]>(() => START.map(([n, u], i) => ship(n, u, i)));
   const [job, setJob] = useState<Job | null>(null);
   const [line, setLine] = useState('');
+  const [busy, setBusy] = useState(false);
   const state = useRef({ ships, id: 0, busy: false });
   state.current.ships = ships;
 
@@ -40,19 +45,22 @@ function useDemo() {
     const item = SENDS[n]!;
     const best = [...s.ships].sort((a, b) => b.usable - a.usable)[0]!;
     s.busy = true;
+    setBusy(true);
     const id = ++s.id;
     if (best.usable < item.size) {
       setLine(`Now ${item.name} (${formatBytes(item.size)}) fits on no drive. The harbour starts over.`);
       setShips(START.map(([name, u], i) => ship(name, u, i)));
       s.busy = false;
+      setBusy(false);
       return;
     }
     setLine(`${item.name} is ${formatBytes(item.size)}. ${best.name} has the most room, ${formatBytes(best.usable)}, so it goes there.`);
-    setJob({ id, name: item.name, size: item.size, color: item.color, driveId: best.id, stage: 'done' });
-    setShips(s.ships.map((x) => (x.id === best.id ? { ...x, managed: x.managed + item.size, usable: x.usable - item.size } : x)));
+    const kind = kindOf(item.name);
+    setJob({ id, name: item.name, label: item.label, color: kind.color, driveId: best.id, stage: 'done' });
+    setShips(s.ships.map((x) => (x.id === best.id ? { ...x, managed: x.managed + item.size, usable: x.usable - item.size, cargo: [...x.cargo!, { color: kind.color, bytes: item.size }] } : x)));
   }, []);
   useEffect(() => { const t = setTimeout(() => send(0), 900); return () => clearTimeout(t); }, [send]);
-  return { ships, job, line, send, settled: () => { state.current.busy = false; } };
+  return { ships, job, line, busy, send, settled: () => { state.current.busy = false; setBusy(false); } };
 }
 
 const Steps = () => {
@@ -94,31 +102,33 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
 
   return (
     <div className="min-h-dvh flex flex-col">
-      <div className="bg-signal flex flex-col min-h-[min(100dvh,980px)]">
-        <header className="px-4 sm:px-8 h-20 flex items-center justify-between gap-3 shrink-0">
-          <span className="flex items-center gap-3"><Logo className="h-12 w-12 -ml-1" /><span className="display text-3xl">UCSS</span></span>
+      <div className="bg-signal">
+        <header className="px-4 sm:px-8 h-16 sm:h-20 flex items-center justify-between gap-3">
+          <span className="flex items-center gap-3"><Logo className="h-11 w-11" /><span className="display text-3xl">UCSS</span></span>
           <div className="flex items-center gap-2">
             {sampleMode && registrationOpen && <button className="btn btn-quiet hidden sm:inline-flex" onClick={() => onAuth(true)}>Create an account</button>}
             <button className="btn btn-ink" onClick={() => onAuth(false)}>Sign in</button>
           </div>
         </header>
-        <main className="px-4 sm:px-8 pt-2 sm:pt-4 pb-6 grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,430px)] gap-x-10 gap-y-5 items-end">
-          <h1 className="text-[clamp(56px,10.5vw,190px)] !leading-[0.86]">Many drives. One place.</h1>
-          <div>
-            <p className="text-lg sm:text-xl leading-snug font-medium">{firstRun && !sampleMode ? 'This is a brand-new UCSS. ' : ''}UCSS joins the free space of all your Google Drive accounts. You add a file, and it finds the drive with the most room.</p>
-            <div className="mt-5">{main}</div>
-            {sampleMode && <p className="mt-3 text-[15px]">No sign-up and no Google account.</p>}
+        <main>
+          <div className="px-4 sm:px-8 grid lg:grid-cols-[minmax(0,1fr)_minmax(320px,430px)] gap-x-10 gap-y-3 items-end">
+            <h1 className="text-[clamp(46px,min(8.4vw,13vh),168px)] !leading-[0.88]">Many drives. One place.</h1>
+            <div>
+              <p className="text-base sm:text-xl leading-snug font-medium">{firstRun && !sampleMode ? 'This is a brand-new UCSS. ' : ''}UCSS joins the free space of all your Google Drives. You add a file, and it goes to the drive with the most room.</p>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1">{main}{sampleMode && <span className="text-[15px] font-medium">No sign-up, no Google account.</span>}</div>
+            </div>
           </div>
+          <div className="px-4 sm:px-8 pt-3 sm:pt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Send a made-up file to the pictured drives">
+            <span className="font-extrabold text-[17px] w-full sm:w-auto sm:mr-1">Watch one go. Send a:</span>
+            {SENDS.map((s, n) => {
+              const kind = kindOf(s.name);
+              return <button key={s.name} className="btn border-2 border-ink grow sm:grow-0 !px-3 sm:!px-5" style={{ background: kind.color, color: kind.text }} disabled={demo.busy} onClick={() => demo.send(n)}><kind.Icon className="h-5 w-5" />{s.label}</button>;
+            })}
+          </div>
+          <div className="h-[390px] sm:h-[480px] mt-2"><Harbour ships={demo.ships} job={demo.job} onSettled={demo.settled} /></div>
         </main>
-        <div className="grow min-h-[330px] h-[330px]"><Harbour ships={demo.ships} job={demo.job} onSettled={demo.settled} /></div>
       </div>
-      <div className="bg-sea text-white px-4 sm:px-8 pt-2 pb-8">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="font-bold text-lg mr-1">Send</span>
-          {SENDS.map((s, n) => <button key={s.name} className="btn bg-white text-ink hover:bg-signal" onClick={() => demo.send(n)}>{s.label}</button>)}
-        </div>
-        <p className="mt-3 text-[17px] min-h-[3em] sm:min-h-[1.6em] max-w-[80ch]" role="status">{demo.line || 'Three made-up drives. The red flag marks the one with the most room.'}</p>
-      </div>
+      <p className="bg-sea text-white px-4 sm:px-8 py-4 text-[17px]" role="status">{demo.line || 'Three made-up drives. The red flag marks the one with the most room.'}</p>
 
       <h2 className="bg-ink text-white text-[clamp(40px,6vw,84px)] px-4 sm:px-8 pt-14 pb-10">What happens to one file</h2>
       <Steps />
@@ -146,7 +156,7 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
       </section>
       <footer className="bg-ink text-white px-4 sm:px-8 py-7 flex flex-wrap items-center justify-between gap-3 text-[15px]">
         <span>Unified Cloud Storage System by Shaurya Pratap Singh</span>
-        <a className="underline underline-offset-4 decoration-2 hover:text-signal" href="https://github.com/sps-exe/unified-cloud-storage-system">Source code</a>
+        <a className="inline-flex items-center min-h-[44px] underline underline-offset-4 decoration-2 hover:text-signal" href="https://github.com/sps-exe/unified-cloud-storage-system">Source code</a>
       </footer>
     </div>
   );

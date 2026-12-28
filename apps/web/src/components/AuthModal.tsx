@@ -48,7 +48,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose, regist
   };
 
   return (
-    <Sheet title={isRegister ? 'Create your account' : 'Sign in'} onClose={onClose} width={460} intro={firstRun ? 'You are the first one here. This account opens your new UCSS.' : isRegister ? 'Next you connect your first Google Drive.' : undefined}>
+    <Sheet title={isRegister ? 'Create your account' : 'Sign in'} onClose={onClose} width={460} intro={!isRegister ? undefined : firstRun ? 'You are the first one here. This account opens your new UCSS.' : 'Next you connect your first Google Drive.'}>
       <form onSubmit={submit} className="space-y-4">
         {error && <Problem>{error}</Problem>}
         {isRegister && <div><label className="label" htmlFor="au-name">Your name (you can leave this empty)</label><input id="au-name" className="field" value={displayName} maxLength={100} autoComplete="name" onChange={(e) => setDisplayName(e.target.value)} /></div>}
