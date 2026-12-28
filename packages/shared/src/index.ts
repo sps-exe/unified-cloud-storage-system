@@ -74,6 +74,14 @@ export interface DriveAccountDto {
   lastVerifiedAt: string | null;
 }
 
+/** A drive as the dashboard shows it. */
+export interface DriveAccountDetailDto extends DriveAccountDto {
+  fileCount: number;
+  managedBytes: string;            // what UCSS itself stored there; the rest of quotaUsedBytes is Gmail, Photos and so on
+  keptFreeBytes: string;           // always left empty, so Gmail on that account keeps working
+  usableBytes: string;             // biggest file this drive can take now; the drive with the most wins
+}
+
 export interface FileDto {
   id: string;
   driveAccountId: string;

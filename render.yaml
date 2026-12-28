@@ -39,6 +39,8 @@ services:
         value: 1
       - key: ALLOW_REGISTRATION
         value: true
+      - key: SAMPLE_MODE
+        value: true
 
 databases:
   # ─── Managed PostgreSQL 16 Database ────────────────────────────────────────

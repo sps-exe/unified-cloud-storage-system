@@ -128,8 +128,8 @@ authRouter.post(
 authRouter.post('/refresh', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const rawToken =
-      req.cookies?.[REFRESH_COOKIE_NAME] ??
-      req.body?.refreshToken;
+      req.body?.refreshToken ??
+      req.cookies?.[REFRESH_COOKIE_NAME];
 
     if (!rawToken || typeof rawToken !== 'string') {
       throw new UnauthorizedError('Refresh token required');

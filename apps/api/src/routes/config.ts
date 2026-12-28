@@ -18,6 +18,7 @@ configRouter.get('/', async (_req: Request, res: Response, next: NextFunction) =
         registrationOpen: env.ALLOW_REGISTRATION || !hasUsers,
         firstRun: !hasUsers,
         googleConfigured: env.googleConfigured,
+        sampleMode: env.SAMPLE_MODE,
         googleRedirectUri: env.GOOGLE_REDIRECT_URI,
         maxUploadBytes: env.MAX_UPLOAD_BYTES,
         webdavUrl: `${env.APP_URL.replace(/\/$/, '')}/webdav`,

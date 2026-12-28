@@ -42,6 +42,7 @@ const envSchema = z.object({
   // Product settings
   ALLOW_REGISTRATION: z.enum(['true', 'false']).default('true').transform((v) => v === 'true'),
   MAX_UPLOAD_BYTES: z.coerce.number().int().positive().default(2 * 1024 * 1024 * 1024),
+  SAMPLE_MODE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
   UPLOAD_TMP_DIR: z.string().default(''),
   WEB_DIST_DIR: z.string().default(''),
   RECONCILE_INTERVAL_MINUTES: z.coerce.number().int().min(0).default(10), // 0 disables

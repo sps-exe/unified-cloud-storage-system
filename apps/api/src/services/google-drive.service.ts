@@ -18,6 +18,7 @@ import { env } from '../lib/env.js';
 import { encryptToken, decryptToken } from '../lib/crypto.js';
 import { AppError, UnauthorizedError, ExternalServiceError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { sampleDriveClient } from '../lib/sample-drive.js';
 import crypto from 'crypto';
 import stream from 'node:stream';
 
@@ -196,11 +197,14 @@ export class GoogleDriveService {
    * Instantiates an authenticated Google Drive client for an account.
    */
   static getAuthenticatedClient(encryptedRefreshToken: string): drive_v3.Drive {
+    const token = decryptToken(encryptedRefreshToken);
+    const sample = sampleDriveClient(token);
+    if (sample) return sample;
     // Reuse one client per account so its access token (~1h) is not re-minted on every call.
     let oauth2Client = oauthClientCache.get(encryptedRefreshToken);
     if (!oauth2Client) {
       oauth2Client = this.getOAuth2Client();
-      oauth2Client.setCredentials({ refresh_token: decryptToken(encryptedRefreshToken) });
+      oauth2Client.setCredentials({ refresh_token: token });
       if (oauthClientCache.size >= 200) oauthClientCache.delete(oauthClientCache.keys().next().value!);
       oauthClientCache.set(encryptedRefreshToken, oauth2Client);
     }

@@ -23,26 +23,26 @@ import { GoogleDriveService, isTokenRevokedError } from '../services/google-driv
 import { AppError, ValidationError, NotFoundError } from '../lib/errors.js';
 import { env } from '../lib/env.js';
 import { uploadTmpDir } from '../lib/tmp.js';
+import { isSampleEmail, SAMPLE_MAX_UPLOAD_BYTES } from '../lib/sample-drive.js';
 import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
 
 export const filesRouter = Router();
 
 // ─── Multer Configuration ───────────────────────────────────────────────────
 // Spooled to disk (not RAM) so large files don't balloon the Node heap.
-const upload = multer({
-  storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, uploadTmpDir()) }),
-  limits: { fileSize: env.MAX_UPLOAD_BYTES },
-});
+const storage = multer.diskStorage({ destination: (_req, _file, cb) => cb(null, uploadTmpDir()) });
 
-const tooLarge = () => new AppError(413, 'FILE_TOO_LARGE', `File exceeds the ${Math.floor(env.MAX_UPLOAD_BYTES / 1024 ** 2)} MB upload limit of this server`);
+export const uploadLimit = (req: Request) => (isSampleEmail(req.user!.email) ? Math.min(SAMPLE_MAX_UPLOAD_BYTES, env.MAX_UPLOAD_BYTES) : env.MAX_UPLOAD_BYTES);
+const tooLarge = (req: Request) =>
+  new AppError(413, 'FILE_TOO_LARGE', `This file is bigger than the ${Math.floor(uploadLimit(req) / 1024 ** 2)} MB limit ${isSampleEmail(req.user!.email) ? 'of sample mode' : 'of this server'}.`);
 
 function handleMultipart(req: Request, res: Response, next: NextFunction) {
-  upload.single('file')(req, res, async (err) => {
+  multer({ storage, limits: { fileSize: uploadLimit(req) } }).single('file')(req, res, async (err) => {
     if (err) {
       // The reservation ids are sent before the file, so a cut-off upload can give its space back right away.
       await UploadService.cancelReservation(req.user!.id, req.body?.fileId, 'Upload was cut off').catch(() => undefined);
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-        return next(tooLarge());
+        return next(tooLarge(req));
       }
       return next(new AppError(400, 'MULTIPART_ERROR', err.message));
     }
@@ -104,7 +104,7 @@ async function handleAllocate(req: Request, res: Response, next: NextFunction) {
   try {
     const userId = req.user!.id;
     const { originalFilename, displayFilename, fileSizeBytes, mimeType, driveAccountId } = req.body;
-    if (fileSizeBytes > BigInt(env.MAX_UPLOAD_BYTES)) throw tooLarge();
+    if (fileSizeBytes > BigInt(uploadLimit(req))) throw tooLarge(req);
 
     const allocation = await AllocationService.allocateStorage({
       userId,

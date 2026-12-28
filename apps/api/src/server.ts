@@ -8,6 +8,7 @@ import { logger } from './lib/logger.js';
 import { prisma } from '@ucss/database';
 import fs from 'node:fs';
 import { ReconciliationService } from './services/reconciliation.service.js';
+import { SampleService } from './services/sample.service.js';
 import { uploadTmpDir } from './lib/tmp.js';
 
 async function main() {
@@ -27,6 +28,8 @@ async function main() {
   } catch (error) {
     logger.warn({ error }, 'Could not clean upload temp dir');
   }
+  // Pretend drives live in memory and a temp folder, so samples from before a restart are gone.
+  await SampleService.purge(0).catch((error) => logger.warn({ error }, 'Could not clear old samples'));
 
   const app = createApp();
 
@@ -51,6 +54,7 @@ async function main() {
     if (reconciling) return;
     reconciling = true;
     try {
+      await SampleService.purge(6);
       await ReconciliationService.runFullReconciliation();
     } catch (error) {
       logger.error({ error }, 'Background reconciliation failed');

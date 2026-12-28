@@ -27,6 +27,7 @@ import { oauthRouter } from './routes/oauth.js';
 import { adminRouter } from './routes/admin.js';
 import { webdavRouter } from './routes/webdav.js';
 import { configRouter } from './routes/config.js';
+import { sampleRouter } from './routes/sample.js';
 
 export function createApp() {
   const app = express();
@@ -130,6 +131,7 @@ export function createApp() {
     app.use('/api', apiLimiter);
     app.use('/api/auth/login', authLimiter);
     app.use('/api/auth/register', authLimiter);
+    app.post('/api/sample', authLimiter);
   }
 
   // ─── Request Logging ──────────────────────────────────────────────────────────
@@ -163,6 +165,7 @@ export function createApp() {
   app.use('/api/files', filesRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/config', configRouter);
+  app.use('/api/sample', sampleRouter);
 
   // ─── Static Frontend Serving (Unified Deployment Mode) ───────────────────────
   const webDistPath = [

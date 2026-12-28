@@ -26,10 +26,10 @@ import { AuthService } from '../services/auth.service.js';
 import { FilesService } from '../services/files.service.js';
 import { GoogleDriveService } from '../services/google-drive.service.js';
 import { UploadService } from '../services/upload.service.js';
-import { env } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 import { uploadTmpDir } from '../lib/tmp.js';
+import { uploadLimit } from './files.js';
 import { verifyAccessToken } from '../middleware/index.js';
 import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
 
@@ -367,10 +367,10 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
     // Spool to disk with a hard size cap instead of buffering the body in memory.
     let received = 0;
     const declared = Number(req.headers['content-length'] ?? 0);
-    if (declared > env.MAX_UPLOAD_BYTES) throw new AppError(413, 'FILE_TOO_LARGE', 'File exceeds the upload limit of this server');
+    if (declared > uploadLimit(req)) throw new AppError(413, 'FILE_TOO_LARGE', 'File exceeds the upload limit of this server');
     req.on('data', (chunk: Buffer) => {
       received += chunk.length;
-      if (received > env.MAX_UPLOAD_BYTES) req.destroy(new AppError(413, 'FILE_TOO_LARGE', 'File exceeds the upload limit of this server'));
+      if (received > uploadLimit(req)) req.destroy(new AppError(413, 'FILE_TOO_LARGE', 'File exceeds the upload limit of this server'));
     });
     await pipeline(req, fs.createWriteStream(tmpPath));
 

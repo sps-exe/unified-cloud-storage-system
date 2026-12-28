@@ -7,8 +7,9 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { GoogleDriveService } from '../services/google-drive.service.js';
 import { AccountsService } from '../services/accounts.service.js';
 import { requireAuth } from '../middleware/index.js';
-import { ValidationError } from '../lib/errors.js';
+import { ForbiddenError, ValidationError } from '../lib/errors.js';
 import { env } from '../lib/env.js';
+import { isSampleEmail } from '../lib/sample-drive.js';
 import type { ApiResponse } from '@ucss/shared';
 
 export const oauthRouter = Router();
@@ -27,6 +28,7 @@ oauthRouter.get(
   '/google/connect',
   requireAuth,
   (req: Request, res: Response) => {
+    if (isSampleEmail(req.user!.email)) throw new ForbiddenError('Create an account first. A sample is thrown away, so it must not hold a real Google Drive.');
     const userId = req.user!.id;
     const nonce = crypto.randomBytes(16).toString('hex');
     const url = GoogleDriveService.getAuthorizationUrl(userId, nonce);

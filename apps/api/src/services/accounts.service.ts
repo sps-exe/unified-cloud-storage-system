@@ -12,11 +12,8 @@ import { prisma } from '@ucss/database';
 import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.js';
 import { NotFoundError, AppError, ConflictError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
-import type { DriveAccountDto, AccountStatus } from '@ucss/shared';
-
-export interface AccountDetailDto extends DriveAccountDto {
-  fileCount: number;
-}
+import { env } from '../lib/env.js';
+import type { DriveAccountDto, DriveAccountDetailDto, AccountStatus } from '@ucss/shared';
 
 export class AccountsService {
   /**
@@ -181,7 +178,7 @@ export class AccountsService {
    * Lists all connected Google Drive accounts for a user with available headroom
    * and live file counts.
    */
-  static async listAccounts(userId: string): Promise<AccountDetailDto[]> {
+  static async listAccounts(userId: string): Promise<DriveAccountDetailDto[]> {
     interface AccountListRow {
       id: string;
       google_email: string;
@@ -194,6 +191,9 @@ export class AccountsService {
       connected_at: Date;
       last_verified_at: Date | null;
       file_count: number;
+      managed_bytes: string;
+      kept_free_bytes: string;
+      usable_bytes: string;
     }
 
     const rows = await prisma.$queryRaw<Array<AccountListRow>>`
@@ -211,15 +211,19 @@ export class AccountsService {
         da.quota_last_synced_at,
         da.connected_at,
         da.last_verified_at,
-        COALESCE(
-          (
-            SELECT COUNT(*)::int
-            FROM files f
-            WHERE f.drive_account_id = da.id AND f.is_deleted = FALSE AND f.upload_status = 'COMPLETED'
-          ),
-          0
-        ) AS file_count
+        stored.file_count,
+        stored.managed_bytes,
+        LEAST(${env.QUOTA_SAFETY_MARGIN_BYTES}::bigint, da.quota_limit_bytes / 10)::text AS kept_free_bytes,
+        GREATEST(
+          0::bigint,
+          da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${env.QUOTA_SAFETY_MARGIN_BYTES}::bigint, da.quota_limit_bytes / 10)
+        )::text AS usable_bytes
       FROM drive_accounts da
+      CROSS JOIN LATERAL (
+        SELECT COUNT(*)::int AS file_count, COALESCE(SUM(f.size_bytes), 0)::text AS managed_bytes
+        FROM files f
+        WHERE f.drive_account_id = da.id AND f.is_deleted = FALSE AND f.upload_status = 'COMPLETED'
+      ) stored
       WHERE da.user_id = ${userId}::uuid
       ORDER BY da.connected_at ASC;
     `;
@@ -236,6 +240,9 @@ export class AccountsService {
       connectedAt: r.connected_at.toISOString(),
       lastVerifiedAt: r.last_verified_at ? r.last_verified_at.toISOString() : null,
       fileCount: r.file_count,
+      managedBytes: r.managed_bytes,
+      keptFreeBytes: r.kept_free_bytes,
+      usableBytes: r.usable_bytes,
     }));
   }
 

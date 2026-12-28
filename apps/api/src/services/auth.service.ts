@@ -20,6 +20,7 @@ import {
   NotFoundError,
 } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { isSampleEmail, sampleEmailPattern } from '../lib/sample-drive.js';
 
 const SALT_ROUNDS = 12;
 
@@ -36,6 +37,7 @@ export interface UserProfile {
 }
 
 export interface UserWithStats extends UserProfile {
+  isSample: boolean;
   storage: {
     totalQuotaBytes: string;
     totalUsedBytes: string;
@@ -77,6 +79,8 @@ export class AuthService {
     displayName?: string;
   }): Promise<{ user: UserProfile; tokens: TokenPair }> {
     const normalizedEmail = input.email.toLowerCase().trim();
+
+    if (isSampleEmail(normalizedEmail)) throw new ForbiddenError('This email address cannot be used');
 
     // Self-hosters can close signups once their own account exists (the first user is always allowed).
     if (!env.ALLOW_REGISTRATION && (await this.countUsers()) > 0) {
@@ -208,7 +212,7 @@ export class AuthService {
   }
 
   static async countUsers(): Promise<number> {
-    const [row] = await prisma.$queryRaw<Array<{ n: number }>>`SELECT COUNT(*)::int AS n FROM users`;
+    const [row] = await prisma.$queryRaw<Array<{ n: number }>>`SELECT COUNT(*)::int AS n FROM users WHERE email NOT LIKE ${sampleEmailPattern}`;
     return row?.n ?? 0;
   }
 
@@ -309,6 +313,7 @@ export class AuthService {
       email: row.email,
       displayName: row.displayName,
       createdAt: row.createdAt,
+      isSample: isSampleEmail(row.email),
       storage: {
         totalQuotaBytes: row.totalQuotaBytes,
         totalUsedBytes: row.totalUsedBytes,
