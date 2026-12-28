@@ -6,6 +6,9 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
 
 ## 🔒 Security Architecture Highlights
 
+### Sessions
+- Signing out revokes every refresh token of the account (a version number checked on each refresh). Access tokens already handed out last at most 15 minutes.
+
 ### 1. Zero-Plaintext OAuth Tokens (AES-256-GCM)
 - All Google OAuth 2.0 refresh tokens stored in the `drive_accounts` table are encrypted at rest using **AES-256-GCM**.
 - Each encryption operation generates a cryptographically random **12-byte initialization vector (IV)** and computes a **16-byte authentication tag**.

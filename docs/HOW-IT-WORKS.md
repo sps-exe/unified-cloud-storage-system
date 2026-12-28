@@ -15,7 +15,7 @@ Finder / Explorer ──┤──►  UCSS server  ──►  PostgreSQL   (the 
                                └──────────►  Google Drive (the files themselves)
 ```
 
-- **The page** shows the list and the harbour.
+- **The page** shows the list and the harbour. In the harbour each drive is a ship, each file a container in the colour of its kind, and one crane carries a file while a sentence says where it goes and why.
 - **The server** makes every decision.
 - **PostgreSQL** remembers who owns what, how full each drive is and which space is being held. No file contents are stored there.
 - **Google Drive** holds the files, as normal files, in a folder called `_UCSS_ROOT_`.
@@ -41,6 +41,10 @@ room = size of the drive − used − held for other uploads − kept empty
 **4. Confirm.** Google answers with the ID of the new file. In one transaction the server turns *held* into *used* and marks the file as saved. Until that moment the file is not in your list.
 
 **If anything fails**, the held space is given back and a half-finished copy on Google is deleted.
+
+**While bytes are still arriving**, the server keeps the reservation alive, so the repair never takes a slow upload for an abandoned one.
+
+**If you press Stop**, the browser tells the server that you meant it. The server throws the file away even if all of it had arrived, or answers that it was already saved. A connection that merely breaks does not count as Stop.
 
 ### Why files are not cut into pieces
 
@@ -70,6 +74,10 @@ One attack had to be stopped. An attacker starts "Connect Google Drive" in their
 
 So when you press Connect, the server puts a random number in a cookie in your browser and the same number, encrypted, in the link. When Google sends you back, both must match. A stolen link opened in another browser has no cookie, so it is refused.
 
+## Signing in and out
+
+Signing in gives the page a short-lived access token (15 minutes) and a longer refresh token. The refresh token carries a number that is also stored with your account. Signing out raises the number, so every refresh token made before stops working, on all your devices.
+
 ## Locked files
 
 With **Lock before it leaves this computer**, the browser turns your passphrase into a key (PBKDF2, 600,000 rounds, which makes guessing slow) and scrambles the file with AES-256-GCM. The server and Google only get scrambled bytes. To open it, the browser fetches them and unlocks them in memory. The passphrase is never sent, so nobody can reset it.
@@ -77,6 +85,8 @@ With **Lock before it leaves this computer**, the browser turns your passphrase 
 ## The folder on your computer
 
 Finder and File Explorer speak **WebDAV**, which is HTTP with a few extra commands: `PROPFIND` lists files, `PUT` saves one, `MOVE` renames one. UCSS answers these, and `PUT` uses the same steps 1 to 4. Saving over a file stores the new copy first and deletes the old one after, so a broken save never costs you the old version.
+
+The folder is flat. A name such as `photos/cat.png` from a folder upload is shown with a look-alike slash, and turned back when it is saved. Two files may share a name on the web; the folder shows the newest. When you delete that one there, the older one is renamed to `name (2)`, so it neither disappears nor seems to come back.
 
 ## Sample mode
 
@@ -93,7 +103,7 @@ The sample gives you a throwaway user and three pretend drives of 30 MB. A small
 | How does the network folder work? | `apps/api/src/routes/webdav.ts` |
 | What are the pretend drives? | `apps/api/src/lib/sample-drive.ts` |
 | How does the crane move? | `apps/web/src/components/Harbour.tsx` |
-| Which bugs were found and proven? | `apps/api/src/__tests__/hardening.test.ts` |
+| Which bugs were found and proven? | `apps/api/src/__tests__/hardening.test.ts`, `bughunt.test.ts` |
 
 ## Questions you may get in an interview
 

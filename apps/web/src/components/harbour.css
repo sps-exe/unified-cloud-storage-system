@@ -43,6 +43,7 @@
 .harbour .brick.fresh { position: relative; z-index: 1; outline: 4px solid #fff; box-shadow: 0 0 0 7px #101b3a; animation: fresh 650ms ease-in-out 3 alternate; }
 @keyframes fresh { to { transform: scale(1.18); } }
 
+.harbour .loadline { position: absolute; z-index: 1; border-top: 3px dashed #c42f0c; }
 .harbour .bridge { position: absolute; background: #fff; border: 3px solid #101b3a; border-radius: 4px 4px 0 0; display: flex; flex-direction: column; justify-content: space-evenly; padding: 0 8px; }
 .harbour .bridge i { display: block; height: 22%; max-height: 10px; background: repeating-linear-gradient(90deg, #1647c4 0 7px, transparent 7px 10px); }
 .harbour .funnel { position: absolute; background: #f0451e; border: 3px solid #101b3a; border-top-width: 8px; border-bottom: 0; }

@@ -2,9 +2,9 @@
 
 UCSS (Unified Cloud Storage System) joins the free space of several Google Drive accounts into one place for your files. You add a file, and UCSS puts it on the drive with the most room. One search box finds it again, whichever account it is on.
 
-![The UCSS dashboard. Files are containers, drives are ships, and a crane carries a postcard to the drive with the most room.](docs/ucss.png)
+![The UCSS dashboard. Files are containers, drives are ships, and a crane has just put a container on one of them.](docs/ucss.png)
 
-The harbour on the page is not decoration. The crane goes where the server decided, the striped spaces are the space it is holding, and the dashed line is the part of every drive it keeps empty.
+The harbour on the page is not decoration. The crane goes where the server decided, and a sentence under it says which drive and why. Each file is a container in the colour of its kind, brown containers are everything else on the drive, striped ones are space being held, the dashed line is the part kept empty, and the red flag marks the drive that gets the next file.
 
 ## What it does
 
@@ -13,6 +13,7 @@ The harbour on the page is not decoration. The crane goes where the server decid
 - **Shows files without downloading them.** Images, PDF, text, and video or audio you can jump around in.
 - **Opens as a folder on your computer** (WebDAV), in Finder, File Explorer or Linux.
 - **Locks private files in your browser** with a passphrase, before they are uploaded.
+- **Lets you stop an upload.** Stop means nothing is kept; if it was too late, it says so.
 - **Repairs itself.** Space held by an upload that broke is found and given back.
 - **Works for several people.** Everyone has their own drives and files.
 - **Explains itself.** After every action: what happened, why, and what you would face without it.
@@ -68,7 +69,9 @@ pnpm build && pnpm start          # http://localhost:4000
 - **It is not a backup.** Each file is stored once.
 - **Deleting is final.** Files skip the Google bin, because the bin still uses space.
 - UCSS can only see files it created itself (Google's `drive.file` permission).
-- The folder on your computer has no sub-folders. Windows only accepts it over https.
+- The folder on your computer has no sub-folders: a file from a folder upload shows as `photos∕cat.png` (a look-alike slash). Windows only accepts the folder over https.
+- Signing out ends your sessions on every device.
+- Updating an older install runs one small database change (`pnpm db:deploy`; Docker does it by itself).
 - A lost passphrase cannot be recovered by anyone.
 
 ## Built with

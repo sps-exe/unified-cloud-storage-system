@@ -408,6 +408,7 @@ function ShipView({ ship: s, left, at, height, hit, selected, onPick }: {
                 style={{ gridRow: ROWS - Math.floor(i / at.cols), gridColumn: (i % at.cols) + 1, backgroundColor: b.kind === 'mine' ? (s.active ? b.color : '#c3cde0') : undefined }} />
             ))}
           </div>
+          <div className="loadline" title="Always kept free" style={{ left: 'calc(7% - 5px)', width: 'calc(66% + 10px)', top: (s.kept / s.limit) * deckH }} />
           <div className="funnel" style={{ left: '81%', width: '10%', height: deckH * 0.3, top: deckH * 0.08 }} />
           <div className="bridge" style={{ left: '75%', width: '23%', top: deckH * 0.38, height: deckH * 0.62 }}><i /><i /></div>
           <svg className="hull" style={{ top: deckH, height: at.hullH }} viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden>
