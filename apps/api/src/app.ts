@@ -68,7 +68,7 @@ export function createApp() {
     res.setHeader('MS-Author-Via', 'DAV');
     res.setHeader(
       'Allow',
-      'OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK',
+      'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MOVE, LOCK, UNLOCK',
     );
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS, PROPFIND, MKCOL, MOVE, COPY, LOCK, UNLOCK, PROPPATCH, HEAD');
@@ -97,7 +97,7 @@ export function createApp() {
     // General API limit — prevents abuse
     const apiLimiter = rateLimit({
       windowMs: 15 * 60 * 1000, // 15 minutes
-      max: 1000,
+      max: 5000, // a folder upload makes 2 requests per file, so this allows about 2,500 files per window
       standardHeaders: true,
       legacyHeaders: false,
       skip: (req) => env.NODE_ENV !== 'production' && isLocalhost(req.ip),
@@ -114,21 +114,13 @@ export function createApp() {
       message: { ok: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many authentication attempts. Please try again later.' } },
     });
 
-    // Upload-specific limit — prevents quota exhaustion attacks
-    const uploadLimiter = rateLimit({
-      windowMs: 60 * 60 * 1000, // 1 hour
-      max: 100, // 100 uploads per hour per IP
-      standardHeaders: true,
-      legacyHeaders: false,
-      skip: (req) => env.NODE_ENV !== 'production' && isLocalhost(req.ip),
-      message: { ok: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Upload rate limit exceeded' } },
-    });
-
-    // Brute-force protection for Basic-auth network drive mounts (only failures count)
+    // Brute-force protection for Basic-auth network drive mounts. Only wrong passwords count: Finder and
+    // Explorer constantly get 404s for files they probe, and a 401 for their first request without credentials.
     const webdavLimiter = rateLimit({
       windowMs: 15 * 60 * 1000,
       max: env.NODE_ENV === 'production' ? 60 : 1000,
       skipSuccessfulRequests: true,
+      requestWasSuccessful: (req, res) => res.statusCode !== 401 || !req.headers.authorization,
       standardHeaders: true,
       legacyHeaders: false,
       skip: (req) => env.NODE_ENV !== 'production' && isLocalhost(req.ip),
@@ -138,7 +130,6 @@ export function createApp() {
     app.use('/api', apiLimiter);
     app.use('/api/auth/login', authLimiter);
     app.use('/api/auth/register', authLimiter);
-    app.use('/api/files/upload', uploadLimiter);
   }
 
   // ─── Request Logging ──────────────────────────────────────────────────────────
@@ -150,7 +141,10 @@ export function createApp() {
       ignore: (req: any) => req.url === '/api/health',
     },
     // Redact sensitive headers from logs
-    redact: ['req.headers.authorization', 'req.headers.cookie'],
+    redact: ['req.headers.authorization', 'req.headers.cookie', 'req.query.token'],
+    serializers: {
+      req: (req: { url: string }) => ({ ...req, url: req.url.replace(/([?&]token=)[^&]+/, '$1[Redacted]') }),
+    },
   }));
 
   // ─── WebDAV (mounted BEFORE body parsers: it streams raw PUT bodies) ─────────

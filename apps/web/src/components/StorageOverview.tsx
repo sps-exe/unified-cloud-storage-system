@@ -39,21 +39,21 @@ export const StorageOverview: React.FC<StorageOverviewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">Aggregated Storage Capacity</h2>
+            <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">Your Storage Pool</h2>
             <span className="text-[10px] font-mono font-medium px-1.5 py-0.5 rounded bg-zinc-950 text-zinc-400 border border-zinc-800">
               {hasAccounts ? `${activeAccountsCount} Drives Active` : '0 Drives Linked'}
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
             {hasAccounts
-              ? `Unified virtual filesystem across ${activeAccountsCount} Google Drive node${activeAccountsCount === 1 ? '' : 's'}.`
-              : 'Link personal Google accounts to aggregate storage into a single high-speed virtual filesystem.'}
+              ? `Combined from ${activeAccountsCount} Google Drive${activeAccountsCount === 1 ? '' : 's'}.`
+              : 'Connect your Google accounts to combine their storage.'}
           </p>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="sm:text-right">
-            <span className="text-[10px] text-zinc-500 uppercase font-medium tracking-wider block">Available Headroom</span>
+            <span className="text-[10px] text-zinc-500 uppercase font-medium tracking-wider block">Free Space</span>
             <div className="text-base font-semibold text-emerald-400 font-mono tabular-nums">
               {hasAccounts ? formatBytes(totalAvailableBytes) : '0 B'}
             </div>
@@ -169,7 +169,7 @@ export const StorageOverview: React.FC<StorageOverviewProps> = ({
 
         <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3">
           <div className="flex items-center justify-between text-zinc-400 mb-1">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">Allocated</span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">Used</span>
             <HardDrive className="h-3.5 w-3.5 text-zinc-400" />
           </div>
           <div className="text-base font-semibold text-zinc-100 font-mono tabular-nums">
@@ -189,20 +189,20 @@ export const StorageOverview: React.FC<StorageOverviewProps> = ({
             {formatBytes(totalAvailableBytes)}
           </div>
           <div className="text-[11px] text-zinc-500 mt-0.5 font-mono tabular-nums">
-            {freePct.toFixed(1)}% headroom remaining
+            {freePct.toFixed(1)}% of the pool is free
           </div>
         </div>
 
         <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3">
           <div className="flex items-center justify-between text-zinc-400 mb-1">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">In-Flight Lock</span>
+            <span className="text-[10px] font-medium uppercase tracking-wider text-zinc-500">Uploading</span>
             <ShieldAlert className="h-3.5 w-3.5 text-amber-400" />
           </div>
           <div className="text-base font-semibold text-amber-400 font-mono tabular-nums">
             {formatBytes(totalReservedBytes)}
           </div>
           <div className="text-[11px] text-zinc-500 mt-0.5 font-mono tabular-nums">
-            Atomic byte reservations
+            Reserved for uploads in progress
           </div>
         </div>
       </div>

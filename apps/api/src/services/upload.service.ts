@@ -66,20 +66,22 @@ export class UploadService {
       ({ fileId, uploadOperationId, driveAccountId } = alloc);
     }
 
+    // Outside the try: an upload that loses the claim must not release the winner's reservation.
+    await AllocationService.markUploading(fileId, uploadOperationId);
+
     let driveFileId: string | undefined;
     let refreshToken: string | undefined;
     let heartbeat: NodeJS.Timeout | undefined;
     try {
+      // A reservation sized by the client must cover what was actually sent.
+      if (sizeBytes > reserved) throw new AppError(413, 'SIZE_EXCEEDS_RESERVATION', 'Uploaded file is larger than the size reserved for it');
+
       const [account] = await prisma.$queryRaw<Array<{ encrypted_refresh_token: string }>>`
         SELECT encrypted_refresh_token FROM drive_accounts WHERE id = ${driveAccountId}::uuid LIMIT 1;
       `;
       if (!account) throw new NotFoundError('Target drive account');
       refreshToken = account.encrypted_refresh_token;
 
-      // A reservation sized by the client must cover what was actually sent.
-      if (sizeBytes > reserved) throw new AppError(413, 'SIZE_EXCEEDS_RESERVATION', 'Uploaded file is larger than the size reserved for it');
-
-      await AllocationService.markUploading(fileId, uploadOperationId);
       // Keep updated_at fresh so the reconciler does not abort a long but healthy upload.
       heartbeat = setInterval(() => {
         prisma.$executeRaw`UPDATE files SET updated_at = NOW() WHERE id = ${fileId}::uuid AND upload_status = 'UPLOADING'::"UploadStatus";`.catch(() => undefined);

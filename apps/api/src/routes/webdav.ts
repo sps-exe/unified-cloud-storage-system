@@ -9,10 +9,11 @@
 //   - PROPFIND: Directory & file metadata listing with Depth 0 / 1
 //   - GET / HEAD: Stream reading with HTTP 206 Range seeking
 //   - PUT: File creation / upload from native desktop drag-and-drop
-//   - DELETE: Soft deletion (moves to Trash)
+//   - DELETE: Permanent deletion (removes the file from Google Drive)
 //   - MOVE: Rename / move
 //   - LOCK / UNLOCK: Compatibility for macOS Finder and Windows Explorer locking
-//   - PROPPATCH / MKCOL: Property manipulation and collection stubs
+//   - PROPPATCH: Accepted and ignored (Explorer sets timestamps after a copy)
+//   - MKCOL: Refused, because the drive has no sub-folders
 // =============================================================================
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
@@ -20,7 +21,6 @@ import crypto from 'crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
-import jwt from 'jsonwebtoken';
 import { prisma } from '@ucss/database';
 import { AuthService } from '../services/auth.service.js';
 import { FilesService } from '../services/files.service.js';
@@ -30,6 +30,7 @@ import { env } from '../lib/env.js';
 import { logger } from '../lib/logger.js';
 import { AppError } from '../lib/errors.js';
 import { uploadTmpDir } from '../lib/tmp.js';
+import { verifyAccessToken } from '../middleware/index.js';
 import { contentDisposition, guessMime, parseRange, pipeToResponse } from '../lib/http.js';
 
 export const webdavRouter = Router();
@@ -43,6 +44,37 @@ function escapeXml(unsafe: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+// ─── Helper: File Lookup ────────────────────────────────────────────────────
+
+interface DavFile {
+  id: string;
+  display_filename: string;
+  size_bytes: string;
+  mime_type: string;
+  created_at: Date;
+  updated_at: Date;
+  checksum_sha256: string | null;
+  drive_file_id: string | null;
+  encrypted_refresh_token: string;
+}
+
+/** The finished file a drive path refers to. Web uploads may share a name; the drive shows the latest one. */
+async function findFile(userId: string, name: string): Promise<DavFile | undefined> {
+  const [file] = await prisma.$queryRaw<DavFile[]>`
+    SELECT f.id, f.display_filename, f.size_bytes::text, f.mime_type, f.created_at, f.updated_at,
+           f.checksum_sha256, f.drive_file_id, da.encrypted_refresh_token
+    FROM files f
+    JOIN drive_accounts da ON da.id = f.drive_account_id
+    WHERE f.user_id = ${userId}::uuid
+      AND f.is_deleted = false
+      AND f.upload_status = 'COMPLETED'::"UploadStatus"
+      AND f.display_filename = ${name}
+    ORDER BY f.updated_at DESC, f.id
+    LIMIT 1;
+  `;
+  return file;
 }
 
 // ─── WebDAV Authentication Middleware ───────────────────────────────────────
@@ -63,9 +95,7 @@ async function authenticateWebDAV(req: Request, res: Response, next: NextFunctio
   try {
     // 1. Check for Bearer token
     if (authHeader.startsWith('Bearer ')) {
-      const token = authHeader.slice(7);
-      const payload = jwt.verify(token, env.JWT_ACCESS_SECRET) as { sub: string; email: string };
-      req.user = { id: payload.sub, email: payload.email };
+      req.user = verifyAccessToken(authHeader.slice(7));
       return next();
     }
 
@@ -115,7 +145,7 @@ webdavRouter.options('*', (_req: Request, res: Response) => {
   res.setHeader('MS-Author-Via', 'DAV');
   res.setHeader(
     'Allow',
-    'OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK',
+    'OPTIONS, GET, HEAD, PUT, DELETE, PROPFIND, PROPPATCH, MOVE, LOCK, UNLOCK',
   );
   res.status(200).end();
 });
@@ -161,12 +191,13 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
             checksum_sha256: string | null;
           }>
         >`
-          SELECT id, display_filename, size_bytes::text, mime_type, created_at, updated_at, checksum_sha256
+          SELECT DISTINCT ON (display_filename)
+            id, display_filename, size_bytes::text, mime_type, created_at, updated_at, checksum_sha256
           FROM files
           WHERE user_id = ${userId}::uuid
             AND is_deleted = false
             AND upload_status = 'COMPLETED'::"UploadStatus"
-          ORDER BY display_filename ASC;
+          ORDER BY display_filename ASC, updated_at DESC, id;
         `;
 
         for (const file of files) {
@@ -196,25 +227,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
     }
 
     // Specific file PROPFIND
-    const [file] = await prisma.$queryRaw<
-      Array<{
-        id: string;
-        display_filename: string;
-        size_bytes: string;
-        mime_type: string;
-        created_at: Date;
-        updated_at: Date;
-        checksum_sha256: string | null;
-      }>
-    >`
-      SELECT id, display_filename, size_bytes::text, mime_type, created_at, updated_at, checksum_sha256
-      FROM files
-      WHERE user_id = ${userId}::uuid
-        AND is_deleted = false
-        AND (display_filename = ${rawPath} OR id::text = ${rawPath})
-        AND upload_status = 'COMPLETED'::"UploadStatus"
-      LIMIT 1;
-    `;
+    const file = await findFile(userId, rawPath);
 
     if (!file) {
       res.status(404).send('Not Found');
@@ -261,40 +274,10 @@ webdavRouter.get('*', async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
 
-    const [fileRecord] = await prisma.$queryRaw<
-      Array<{
-        id: string;
-        display_filename: string;
-        size_bytes: string;
-        mime_type: string;
-        checksum_sha256: string | null;
-        drive_file_id: string | null;
-        drive_account_id: string;
-      }>
-    >`
-      SELECT id, display_filename, size_bytes::text, mime_type, checksum_sha256, drive_file_id, drive_account_id
-      FROM files
-      WHERE user_id = ${userId}::uuid
-        AND is_deleted = false
-        AND (display_filename = ${rawPath} OR id::text = ${rawPath})
-        AND upload_status = 'COMPLETED'::"UploadStatus"
-      LIMIT 1;
-    `;
+    const fileRecord = await findFile(userId, rawPath);
 
     if (!fileRecord || !fileRecord.drive_file_id) {
       res.status(404).send('File not found');
-      return;
-    }
-
-    const [account] = await prisma.$queryRaw<Array<{ encrypted_refresh_token: string }>>`
-      SELECT encrypted_refresh_token
-      FROM drive_accounts
-      WHERE id = ${fileRecord.drive_account_id}::uuid
-      LIMIT 1;
-    `;
-
-    if (!account) {
-      res.status(404).send('Target storage account unavailable');
       return;
     }
 
@@ -306,7 +289,7 @@ webdavRouter.get('*', async (req: Request, res: Response, next: NextFunction) =>
     }
 
     const stream = await GoogleDriveService.downloadFileStream({
-      encryptedRefreshToken: account.encrypted_refresh_token,
+      encryptedRefreshToken: fileRecord.encrypted_refresh_token,
       driveFileId: fileRecord.drive_file_id,
       ...(range ? { range: `bytes=${range.start}-${range.end}` } : {}),
     });
@@ -335,24 +318,7 @@ webdavRouter.head('*', async (req: Request, res: Response, next: NextFunction) =
     const userId = req.user!.id;
     const rawPath = decodeURIComponent(req.path.replace(/^\/+/, ''));
 
-    const [fileRecord] = await prisma.$queryRaw<
-      Array<{
-        id: string;
-        display_filename: string;
-        size_bytes: string;
-        mime_type: string;
-        checksum_sha256: string | null;
-        updated_at: Date;
-      }>
-    >`
-      SELECT id, display_filename, size_bytes::text, mime_type, checksum_sha256, updated_at
-      FROM files
-      WHERE user_id = ${userId}::uuid
-        AND is_deleted = false
-        AND (display_filename = ${rawPath} OR id::text = ${rawPath})
-        AND upload_status = 'COMPLETED'::"UploadStatus"
-      LIMIT 1;
-    `;
+    const fileRecord = await findFile(userId, rawPath);
 
     if (!fileRecord) {
       res.status(404).end();
@@ -402,18 +368,8 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
     });
     await pipeline(req, fs.createWriteStream(tmpPath));
 
-    if (received === 0) {
-      // Zero-byte placeholder files created by Finder before streaming
-      res.status(201).end();
-      return;
-    }
-
     // PUT replaces: remember what currently has this name, delete it once the new copy is safe.
-    const previous = await prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM files
-      WHERE user_id = ${userId}::uuid AND is_deleted = false AND display_filename = ${filename}
-        AND upload_status = 'COMPLETED'::"UploadStatus";
-    `;
+    const previous = await findFile(userId, filename);
 
     await UploadService.storeFromDisk({
       userId,
@@ -424,8 +380,8 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
       mimeType: guessMime(filename, req.headers['content-type']),
     });
 
-    for (const old of previous) await FilesService.softDeleteFile(userId, old.id);
-    res.status(previous.length > 0 ? 204 : 201).end();
+    if (previous) await FilesService.softDeleteFile(userId, previous.id);
+    res.status(previous ? 204 : 201).end();
   } catch (error) {
     logger.error({ error }, 'WebDAV PUT upload failed');
     next(error);
@@ -434,7 +390,7 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
   }
 });
 
-// ─── 5. DELETE Handler (Desktop Move to Trash) ──────────────────────────────
+// ─── 5. DELETE Handler (Permanent) ──────────────────────────────
 
 webdavRouter.delete('*', async (req: Request, res: Response, next: NextFunction) => {
   try {
@@ -446,13 +402,7 @@ webdavRouter.delete('*', async (req: Request, res: Response, next: NextFunction)
       return;
     }
 
-    const [file] = await prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM files
-      WHERE user_id = ${userId}::uuid
-        AND is_deleted = false
-        AND (display_filename = ${filename} OR id::text = ${filename})
-      LIMIT 1;
-    `;
+    const file = await findFile(userId, filename);
 
     if (!file) {
       res.status(404).send('File not found');
@@ -484,13 +434,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
     const destUrl = new URL(destinationHeader, `http://${req.headers.host || 'localhost'}`);
     const destFilename = decodeURIComponent(destUrl.pathname.replace(/^\/webdav\/?/, ''));
 
-    const [file] = await prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM files
-      WHERE user_id = ${userId}::uuid
-        AND is_deleted = false
-        AND (display_filename = ${sourceFilename} OR id::text = ${sourceFilename})
-      LIMIT 1;
-    `;
+    const file = await findFile(userId, sourceFilename);
 
     if (!file) {
       res.status(404).send('Source file not found');
@@ -502,17 +446,14 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
 
-    const clobbered = await prisma.$queryRaw<Array<{ id: string }>>`
-      SELECT id FROM files
-      WHERE user_id = ${userId}::uuid AND is_deleted = false AND display_filename = ${destFilename} AND id <> ${file.id}::uuid;
-    `;
-    if (clobbered.length > 0 && String(req.headers['overwrite'] ?? 'T').toUpperCase() === 'F') {
+    const clobbered = destFilename === sourceFilename ? undefined : await findFile(userId, destFilename);
+    if (clobbered && String(req.headers['overwrite'] ?? 'T').toUpperCase() === 'F') {
       res.status(412).send('Destination exists and Overwrite is F');
       return;
     }
     await FilesService.renameFile(userId, file.id, destFilename);
-    for (const old of clobbered) await FilesService.softDeleteFile(userId, old.id);
-    res.status(clobbered.length > 0 ? 204 : 201).end();
+    if (clobbered) await FilesService.softDeleteFile(userId, clobbered.id);
+    res.status(clobbered ? 204 : 201).end();
   } catch (error) {
     next(error);
   }
@@ -554,7 +495,7 @@ webdavRouter.all('*', (req: Request, res: Response, next: NextFunction) => {
   }
 
   if (req.method === 'MKCOL') {
-    res.status(201).end();
+    res.status(403).send('This drive does not support sub-folders');
     return;
   }
 

@@ -252,7 +252,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
           <div className="flex items-center gap-2">
             <UploadCloud className="h-4 w-4 text-zinc-400" />
             <h2 className="text-sm font-semibold text-zinc-100">
-              {queue.length > 1 ? 'Batch / Folder Upload' : 'Upload to Virtual Storage'}
+              {queue.length > 1 ? 'Upload Files' : 'Upload File'}
             </h2>
           </div>
           <button
@@ -419,7 +419,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             <div className="flex items-center justify-between text-xs">
               <label className="font-medium text-zinc-400 flex items-center gap-1.5">
                 <HardDrive className="h-3.5 w-3.5 text-zinc-400" />
-                <span>Target Google Drive Allocation</span>
+                <span>Google Drive to use</span>
               </label>
               <span className="text-[11px] text-zinc-500 font-mono">
                 {selectedAccountId === 'auto' ? 'Most free space first' : 'Pinned Account'}
@@ -433,7 +433,7 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-md text-xs text-zinc-200 focus:outline-none focus:border-zinc-600 font-mono"
             >
               <option value="auto">
-                Auto-Balance Across Nodes (Top Node: {bestAccount ? bestAccount.googleEmail : 'None'})
+                Automatic, most free space (now {bestAccount ? bestAccount.googleEmail : 'None'})
               </option>
               {activeAccounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
@@ -445,10 +445,10 @@ export const UploadModal: React.FC<UploadModalProps> = ({
             {targetAccount ? (
               <div className="bg-zinc-950 border border-zinc-800/80 rounded-md p-2.5 flex items-center justify-between text-xs">
                 <span className="text-zinc-400 truncate max-w-[240px] font-mono text-[11px]">
-                  Routing to: <strong className="text-zinc-200">{targetAccount.googleEmail}</strong>
+                  Saving to: <strong className="text-zinc-200">{targetAccount.googleEmail}</strong>
                 </span>
                 <span className="text-emerald-400 font-mono tabular-nums text-[11px] shrink-0">
-                  {formatBytes(targetAccount.quotaAvailableBytes)} headroom
+                  {formatBytes(targetAccount.quotaAvailableBytes)} free
                 </span>
               </div>
             ) : (
@@ -465,8 +465,8 @@ export const UploadModal: React.FC<UploadModalProps> = ({
               <div className="flex items-center gap-2">
                 <Lock className="h-4 w-4 text-amber-400" />
                 <div>
-                  <span className="text-xs font-medium text-zinc-200 block">Zero-Knowledge Vault</span>
-                  <span className="text-[10px] text-zinc-500 font-mono">Encrypt with AES-256-GCM before transmission</span>
+                  <span className="text-xs font-medium text-zinc-200 block">Encrypt in This Browser</span>
+                  <span className="text-[10px] text-zinc-500 font-mono">Only your passphrase can open these files (AES-256-GCM)</span>
                 </div>
               </div>
               <label className="relative inline-flex items-center cursor-pointer">

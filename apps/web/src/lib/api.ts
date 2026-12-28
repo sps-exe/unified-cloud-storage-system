@@ -123,6 +123,22 @@ class ApiClient {
     return data as ApiSuccess<T>;
   }
 
+  /** URL that streams one file. Its token reads only that file, so the login token never ends up in a link. */
+  async fileUrl(fileId: string, kind: 'stream' | 'download'): Promise<string> {
+    const { data } = await this.request<{ token: string }>(`/api/files/${fileId}/link`, { method: 'POST' });
+    return resolveUrl(`/api/files/${fileId}/${kind}?token=${encodeURIComponent(data.token)}`);
+  }
+
+  /** Hands the file to the browser's own downloader, so large files go to disk instead of memory. */
+  async download(fileId: string): Promise<void> {
+    const a = document.createElement('a');
+    a.href = await this.fileUrl(fileId, 'download');
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+
   async refreshToken(): Promise<boolean> {
     if (this.refreshPromise) {
       return this.refreshPromise;

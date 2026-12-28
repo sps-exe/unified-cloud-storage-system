@@ -14,7 +14,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { z } from 'zod';
 import fs from 'node:fs';
-import { requireAuth, validateBody, validateQuery } from '../middleware/index.js';
+import { requireAuth, signFileToken, validateBody, validateQuery } from '../middleware/index.js';
 import { AllocationService } from '../services/allocation.service.js';
 import { AccountsService } from '../services/accounts.service.js';
 import { FilesService } from '../services/files.service.js';
@@ -23,7 +23,7 @@ import { GoogleDriveService, isTokenRevokedError } from '../services/google-driv
 import { AppError, ValidationError, NotFoundError } from '../lib/errors.js';
 import { env } from '../lib/env.js';
 import { uploadTmpDir } from '../lib/tmp.js';
-import { contentDisposition, parseRange, pipeToResponse } from '../lib/http.js';
+import { contentDisposition, guessMime, parseRange, pipeToResponse } from '../lib/http.js';
 
 export const filesRouter = Router();
 
@@ -54,8 +54,8 @@ const initiateUploadSchema = z.object({
   fileSizeBytes: z.union([z.string(), z.number()]).transform((val, ctx) => {
     try {
       const b = BigInt(val);
-      if (b <= BigInt(0)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'File size must be greater than 0' });
+      if (b < BigInt(0)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'File size cannot be negative' });
         return z.NEVER;
       }
       return b;
@@ -103,7 +103,7 @@ async function handleAllocate(req: Request, res: Response, next: NextFunction) {
       originalFilename,
       displayFilename,
       fileSizeBytes,
-      mimeType,
+      mimeType: guessMime(originalFilename, mimeType),
       driveAccountId,
     });
 
@@ -148,7 +148,7 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
       sizeBytes: BigInt(file.size),
       originalFilename,
       displayFilename: displayFilename || originalFilename,
-      mimeType: file.mimetype,
+      mimeType: guessMime(originalFilename, file.mimetype),
       ...(fileId && uploadOperationId
         ? { reservation: { fileId: uuid.parse(fileId), uploadOperationId: uuid.parse(uploadOperationId) } }
         : driveAccountId
@@ -266,6 +266,19 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
     next(err);
   }
 }
+
+/**
+ * POST /api/files/:id/link
+ * Returns a token that can read only this file, for use in media and download URLs.
+ */
+filesRouter.post('/:id/link', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const file = await FilesService.getFile(req.user!.id, String(req.params.id));
+    res.json({ ok: true, data: { token: signFileToken(req.user!, file.id) } });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * GET /api/files/:id/download

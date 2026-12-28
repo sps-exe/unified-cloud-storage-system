@@ -58,7 +58,7 @@ URL: `https://<your-host>/webdav` — sign in with your UCSS email and password.
 - **Windows**: This PC → *Map network drive* → *Connect using different credentials*. (Windows requires HTTPS for Basic auth unless a registry tweak is applied.)
 - **Linux**: `sudo mount -t davfs https://<your-host>/webdav /mnt/ucss`
 
-The drive is flat (no sub-folders). Saving a file with an existing name replaces it.
+The drive is flat (no sub-folders). Saving a file with an existing name replaces it. If several files uploaded in the browser share a name, the drive shows the most recent one.
 
 ## Good to know
 

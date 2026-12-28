@@ -40,7 +40,7 @@ export const WebdavModal: React.FC<WebdavModalProps> = ({ isOpen, onClose, userE
             </div>
             <div>
               <h3 className="text-sm font-semibold text-zinc-100 flex items-center gap-2">
-                <span>Mount Native Network Drive</span>
+                <span>Open as a Network Drive</span>
                 <span className="px-1.5 py-0.5 text-[10px] font-mono bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 rounded">
                   RFC 4918 WebDAV
                 </span>

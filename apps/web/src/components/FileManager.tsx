@@ -21,7 +21,7 @@ import {
   Plus,
   UploadCloud,
 } from './icons';
-import { api, formatBytes, resolveUrl } from '../lib/api';
+import { api, formatBytes } from '../lib/api';
 import { extractFilesFromDataTransfer } from '../lib/file-tree';
 import { useToast } from './Toast';
 import { FilePreviewModal } from './FilePreviewModal';
@@ -96,31 +96,8 @@ export const FileManager: React.FC<FileManagerProps> = ({
   };
 
   const handleDownload = (fileId: string, filename: string) => {
-    const token = api.getToken();
-    const url = resolveUrl(`/api/files/${fileId}/download`);
-    toast.info(`Streaming ${filename}...`);
-
-    fetch(url, {
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      credentials: 'include',
-    })
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.blob();
-      })
-      .then((blob) => {
-        const blobUrl = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(() => window.URL.revokeObjectURL(blobUrl), 10_000); // revoking instantly can cancel the save
-        toast.success(`Downloaded ${filename}`);
-      })
+    api.download(fileId)
+      .then(() => toast.info(`Downloading ${filename}`))
       .catch((err) => toast.error('Download failed: ' + err.message));
   };
 
@@ -207,8 +184,8 @@ export const FileManager: React.FC<FileManagerProps> = ({
       {isDragOver && (
         <div className="absolute inset-0 z-40 bg-zinc-950/90 flex flex-col items-center justify-center border-2 border-dashed border-zinc-600 rounded-xl pointer-events-none animate-in fade-in duration-150">
           <UploadCloud className="h-10 w-10 text-zinc-300 animate-pulse mb-2" />
-          <p className="text-sm font-semibold text-zinc-100">Drop file to allocate to Unified Storage</p>
-          <p className="text-xs text-zinc-400 mt-1">Direct water-level headroom placement</p>
+          <p className="text-sm font-semibold text-zinc-100">Drop to upload</p>
+          <p className="text-xs text-zinc-400 mt-1">Each file goes to the drive with the most free space</p>
         </div>
       )}
 
@@ -248,7 +225,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
               <button
                 key={f.value}
                 onClick={() => onMimeChange(f.value)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium transition ${
+                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap transition ${
                   selectedMime === f.value
                     ? 'bg-zinc-800 text-zinc-100 border border-zinc-700'
                     : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60 border border-transparent'
@@ -321,7 +298,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
             </div>
             <h3 className="text-sm font-semibold text-zinc-100">No Google Drive Accounts Connected</h3>
             <p className="text-xs text-zinc-400 mt-1 max-w-sm">
-              Link your first Google account to aggregate cloud storage into your unified virtual filesystem.
+              Connect your first Google account to start your storage pool.
             </p>
             {onOpenAccounts && (
               <button
@@ -361,7 +338,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
               <tr className="border-b border-zinc-800 bg-zinc-950/60 text-zinc-400 font-medium uppercase tracking-wider text-[10px]">
                 <th className="py-2.5 px-3.5">Name</th>
                 <th className="py-2.5 px-3.5">Size</th>
-                <th className="py-2.5 px-3.5">Storage Drive</th>
+                <th className="py-2.5 px-3.5 hidden sm:table-cell">Storage Drive</th>
                 <th className="py-2.5 px-3.5 hidden md:table-cell">SHA-256 Checksum</th>
                 <th className="py-2.5 px-3.5 hidden sm:table-cell">Uploaded At</th>
                 <th className="py-2.5 px-3.5 text-right">Actions</th>
@@ -389,7 +366,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
                       </div>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <p className="font-medium text-zinc-200 group-hover/title:text-zinc-100 transition truncate max-w-[200px] sm:max-w-xs" title={file.displayFilename}>
+                          <p className="font-medium text-zinc-200 group-hover/title:text-zinc-100 transition truncate max-w-[110px] sm:max-w-xs" title={file.displayFilename}>
                             {file.displayFilename}
                           </p>
                           {file.displayFilename.endsWith('.enc') && (
@@ -413,7 +390,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
                   </td>
 
                   {/* Drive Account Badge */}
-                  <td className="py-2 px-3.5 whitespace-nowrap">
+                  <td className="py-2 px-3.5 hidden sm:table-cell whitespace-nowrap">
                     <div className="flex items-center gap-1.5 text-xs text-zinc-300 bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800 inline-flex font-mono">
                       <HardDrive className="h-3 w-3 text-zinc-500 shrink-0" />
                       <span className="text-[11px] truncate max-w-[140px]" title={file.driveAccountEmail}>

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { api, type PublicConfig } from './lib/api';
 import { useToast } from './components/Toast';
 import { ToastProvider } from './components/Toast';
@@ -82,7 +82,8 @@ function DashboardApp() {
         setIsAuthenticated(false);
       }
     } catch {
-      setIsAuthenticated(false);
+      // A rejected session clears the token; a network blip must not sign anyone out.
+      setIsAuthenticated((was) => Boolean(was && api.getToken()));
     }
   }, []);
 
@@ -99,7 +100,9 @@ function DashboardApp() {
   }, []);
 
   // 3. Fetch files list with filters
+  const latestFetch = useRef(0);
   const fetchFiles = useCallback(async () => {
+    const mine = ++latestFetch.current; // while typing, a slow old answer must not replace a newer one
     setIsLoadingFiles(true);
     try {
       const params = new URLSearchParams({
@@ -113,14 +116,17 @@ function DashboardApp() {
       if (selectedMime) params.append('mimeType', selectedMime);
 
       const res = await api.request<FileDto[]>(`/api/files?${params.toString()}`);
-      if (res.ok) {
-        setFiles(res.data);
-        if (res.meta) setMeta(res.meta);
+      if (mine !== latestFetch.current) return;
+      if (res.data.length === 0 && page > 1) {
+        setPage(page - 1); // the last file on this page was deleted
+        return;
       }
+      setFiles(res.data);
+      if (res.meta) setMeta(res.meta);
     } catch {
       // Silently keep existing files
     } finally {
-      setIsLoadingFiles(false);
+      if (mine === latestFetch.current) setIsLoadingFiles(false);
     }
   }, [page, search, selectedAccount, selectedMime, sortBy, sortOrder]);
 

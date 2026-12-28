@@ -2,24 +2,24 @@
 // UCSS Web — Client-Side Zero-Knowledge Encryption Engine (Web Crypto API)
 // =============================================================================
 // Cryptographic Standard:
-//   - Key Derivation: PBKDF2 (HMAC-SHA-256, 100,000 iterations)
+//   - Key Derivation: PBKDF2 (HMAC-SHA-256, 600,000 iterations; V1 files used 100,000 and still open)
 //   - Cipher: AES-256-GCM (Authenticated Encryption with 128-bit tag)
-//   - Header: 16-byte MAGIC ("UCSS_ZK_VAULT_V1") + 16-byte Salt + 12-byte IV
+//   - Header: 16-byte MAGIC ("UCSS_ZK_VAULT_V2") + 16-byte Salt + 12-byte IV
 //
 // Zero-Knowledge Guarantee:
 //   The user's master passphrase NEVER leaves the browser memory. Plaintext bytes
 //   are NEVER transmitted to the backend or Google Drive servers.
 // =============================================================================
 
-const MAGIC_HEADER = 'UCSS_ZK_VAULT_V1'; // 16 bytes ASCII
-const PBKDF2_ITERATIONS = 100_000;
+const MAGIC_HEADER = 'UCSS_ZK_VAULT_V2'; // 16 bytes ASCII
+const PBKDF2_ITERATIONS: Record<string, number> = { UCSS_ZK_VAULT_V1: 100_000, [MAGIC_HEADER]: 600_000 };
 const SALT_LENGTH_BYTES = 16;
 const IV_LENGTH_BYTES = 12;
 
 /**
  * Derives an AES-GCM 256-bit CryptoKey from a user passphrase and salt using PBKDF2.
  */
-async function deriveEncryptionKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveEncryptionKey(passphrase: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
   const enc = new TextEncoder();
   const keyMaterial = await window.crypto.subtle.importKey(
     'raw',
@@ -33,7 +33,7 @@ async function deriveEncryptionKey(passphrase: string, salt: Uint8Array): Promis
     {
       name: 'PBKDF2',
       salt: salt as unknown as BufferSource,
-      iterations: PBKDF2_ITERATIONS,
+      iterations,
       hash: 'SHA-256',
     },
     keyMaterial,
@@ -58,7 +58,7 @@ export async function isEncryptedVaultFile(blobOrBuffer: Blob | ArrayBuffer): Pr
   }
 
   const dec = new TextDecoder();
-  return dec.decode(headerBytes) === MAGIC_HEADER;
+  return dec.decode(headerBytes) in PBKDF2_ITERATIONS;
 }
 
 /**
@@ -71,7 +71,7 @@ export async function encryptFileClientSide(file: File, passphrase: string): Pro
   const salt = window.crypto.getRandomValues(new Uint8Array(SALT_LENGTH_BYTES));
   const iv = window.crypto.getRandomValues(new Uint8Array(IV_LENGTH_BYTES));
 
-  const key = await deriveEncryptionKey(passphrase, salt);
+  const key = await deriveEncryptionKey(passphrase, salt, PBKDF2_ITERATIONS[MAGIC_HEADER]!);
   const fileBytes = await file.arrayBuffer();
 
   const ciphertext = await window.crypto.subtle.encrypt(
@@ -112,7 +112,8 @@ export async function decryptFileClientSide(
 
   // Validate magic header
   const magic = dec.decode(bytes.slice(0, 16));
-  if (magic !== MAGIC_HEADER) {
+  const iterations = PBKDF2_ITERATIONS[magic];
+  if (!iterations) {
     throw new Error('File is not a valid UCSS Zero-Knowledge encrypted vault container');
   }
 
@@ -120,7 +121,7 @@ export async function decryptFileClientSide(
   const iv = bytes.slice(16 + SALT_LENGTH_BYTES, 16 + SALT_LENGTH_BYTES + IV_LENGTH_BYTES);
   const ciphertext = bytes.slice(16 + SALT_LENGTH_BYTES + IV_LENGTH_BYTES);
 
-  const key = await deriveEncryptionKey(passphrase, salt);
+  const key = await deriveEncryptionKey(passphrase, salt, iterations);
 
   try {
     const decrypted = await window.crypto.subtle.decrypt(

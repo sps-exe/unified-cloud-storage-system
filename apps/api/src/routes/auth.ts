@@ -16,13 +16,13 @@ export const authRouter = Router();
 
 export const registerSchema = z.object({
   email: z
-    .string({ required_error: 'Email is required' })
+    .string({ error: 'Email is required' })
     .email('Please provide a valid email address')
     .max(255, 'Email cannot exceed 255 characters')
     .toLowerCase()
     .trim(),
   password: z
-    .string({ required_error: 'Password is required' })
+    .string({ error: 'Password is required' })
     .min(8, 'Password must be at least 8 characters')
     .max(100, 'Password cannot exceed 100 characters')
     .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')

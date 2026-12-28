@@ -215,7 +215,7 @@ export class AccountsService {
           (
             SELECT COUNT(*)::int
             FROM files f
-            WHERE f.drive_account_id = da.id AND f.is_deleted = FALSE
+            WHERE f.drive_account_id = da.id AND f.is_deleted = FALSE AND f.upload_status = 'COMPLETED'
           ),
           0
         ) AS file_count

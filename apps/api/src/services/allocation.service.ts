@@ -222,14 +222,15 @@ export class AllocationService {
   }
 
   /**
-   * Flags the file/operation as UPLOADING. Without this a long upload stays PENDING and the
-   * reconciler (5 min PENDING threshold) aborts it while bytes are still streaming.
+   * Claims a PENDING reservation for one upload; a second upload using the same reservation gets a 409.
+   * It also stops the reconciler (5 min PENDING threshold) from aborting it while bytes are still streaming.
    */
   static async markUploading(fileId: string, uploadOperationId: string): Promise<void> {
-    await prisma.$transaction([
+    const [claimed] = await prisma.$transaction([
       prisma.$executeRaw`UPDATE files SET upload_status = 'UPLOADING'::"UploadStatus", updated_at = NOW() WHERE id = ${fileId}::uuid AND upload_status = 'PENDING'::"UploadStatus";`,
       prisma.$executeRaw`UPDATE upload_operations SET status = 'UPLOADING'::"UploadStatus", updated_at = NOW() WHERE id = ${uploadOperationId}::uuid AND status = 'PENDING'::"UploadStatus";`,
     ]);
+    if (claimed === 0) throw new AppError(409, 'RESERVATION_USED', 'This upload reservation was already used or has expired');
   }
 
   /**
@@ -262,8 +263,8 @@ export class AllocationService {
     } = params;
 
     await prisma.$transaction(async (tx) => {
-      // 1. Update File record with final confirmed size
-      await tx.$executeRaw`
+      // 1. Update File record with final confirmed size (only if the reconciler has not given up on it)
+      const committed = await tx.$executeRaw`
         UPDATE files
         SET 
           upload_status = 'COMPLETED'::"UploadStatus",
@@ -271,8 +272,9 @@ export class AllocationService {
           drive_file_id = ${googleDriveFileId},
           checksum_sha256 = ${checksumSha256},
           updated_at = NOW()
-        WHERE id = ${fileId}::uuid;
+        WHERE id = ${fileId}::uuid AND upload_status = 'UPLOADING'::"UploadStatus";
       `;
+      if (committed === 0) throw new AppError(409, 'UPLOAD_ABORTED', 'This upload was already finished or timed out');
 
       // 2. Update UploadOperation record
       await tx.$executeRaw`
@@ -345,15 +347,16 @@ export class AllocationService {
       errorCode,
     } = params;
 
-    await prisma.$transaction(async (tx) => {
-      // 1. Update File status to FAILED
-      await tx.$executeRaw`
+    const released = await prisma.$transaction(async (tx) => {
+      // 1. Update File status to FAILED; if it is no longer in flight, its bytes were already released or committed
+      const failed = await tx.$executeRaw`
         UPDATE files
         SET 
           upload_status = 'FAILED'::"UploadStatus",
           updated_at = NOW()
-        WHERE id = ${fileId}::uuid;
+        WHERE id = ${fileId}::uuid AND upload_status IN ('PENDING'::"UploadStatus", 'UPLOADING'::"UploadStatus");
       `;
+      if (failed === 0) return false;
 
       // 2. Update UploadOperation
       await tx.$executeRaw`
@@ -374,8 +377,9 @@ export class AllocationService {
           updated_at = NOW()
         WHERE id = ${driveAccountId}::uuid;
       `;
+      return true;
     });
 
-    logger.warn({ fileId, error: errorMessage }, 'Upload failed — reservation released');
+    if (released) logger.warn({ fileId, error: errorMessage }, 'Upload failed — reservation released');
   }
 }

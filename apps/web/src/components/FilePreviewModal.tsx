@@ -27,7 +27,8 @@ import {
   AlertCircle,
   RefreshCw,
 } from './icons';
-import { api, resolveUrl } from '../lib/api';
+import { api } from '../lib/api';
+import { useToast } from './Toast';
 import { decryptFileClientSide } from '../lib/zk-crypto';
 
 export interface FileItem {
@@ -43,13 +44,15 @@ export interface FileItem {
 }
 
 interface FilePreviewModalProps {
-  file: FileItem | null;
+  file: FileItem;
   onClose: () => void;
 }
 
-export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClose }) => {
-  if (!file) return null;
+const TEXT_PREVIEW_BYTES = 1024 * 1024;
 
+export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClose }) => {
+  const toast = useToast();
+  const [streamUrl, setStreamUrl] = useState<string | undefined>();
   const [textContent, setTextContent] = useState<string | null>(null);
   const [loadingText, setLoadingText] = useState(false);
   const [textError, setTextError] = useState<string | null>(null);
@@ -64,28 +67,40 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
   const [decryptedBlobUrl, setDecryptedBlobUrl] = useState<string | null>(null);
   const [decryptedMimeType, setDecryptedMimeType] = useState<string>('application/octet-stream');
 
-  const token = api.getToken();
-  const streamUrl = resolveUrl(`/api/files/${file.id}/stream?token=${encodeURIComponent(token || '')}`);
-  const downloadUrl = resolveUrl(`/api/files/${file.id}/download`);
-
   const isImage = file.mimeType.startsWith('image/');
   const isVideo = file.mimeType.startsWith('video/');
   const isAudio = file.mimeType.startsWith('audio/');
   const isPdf = file.mimeType === 'application/pdf' || file.displayFilename.toLowerCase().endsWith('.pdf');
-  const isTextOrCode =
+  const isTextOrCode = !isImage && (
     file.mimeType.startsWith('text/') ||
     file.mimeType.includes('json') ||
     file.mimeType.includes('javascript') ||
     file.mimeType.includes('typescript') ||
-    file.mimeType.includes('xml') ||
-    /\.(txt|md|json|js|ts|tsx|jsx|py|html|css|yaml|yml|sql|sh|env)$/i.test(file.displayFilename);
+    /[/+]xml$/.test(file.mimeType) || // not Office files, whose types contain "openxmlformats"
+    /\.(txt|md|json|js|ts|tsx|jsx|py|html|css|yaml|yml|sql|sh|env)$/i.test(file.displayFilename)
+  );
+  const isTextCut = isTextOrCode && !isEncrypted && Number(file.sizeBytes) > TEXT_PREVIEW_BYTES;
+
+  useEffect(() => {
+    if (isEncrypted) return;
+    let current = true;
+    api.fileUrl(file.id, 'stream')
+      .then((url) => current && setStreamUrl(url))
+      .catch((err) => {
+        if (!current) return;
+        setTextError('Failed to load preview: ' + err.message);
+        toast.error('Failed to load preview: ' + err.message);
+      });
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file.id, isEncrypted]);
 
   // Fetch text file contents
   useEffect(() => {
-    if (isTextOrCode && !isEncrypted) {
+    if (isTextOrCode && !isEncrypted && streamUrl) {
       setLoadingText(true);
       setTextError(null);
-      fetch(streamUrl)
+      fetch(streamUrl, isTextCut ? { headers: { Range: `bytes=0-${TEXT_PREVIEW_BYTES - 1}` } } : undefined)
         .then((res) => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.text();
@@ -99,7 +114,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
           setLoadingText(false);
         });
     }
-  }, [file.id, isTextOrCode, isEncrypted, streamUrl]);
+  }, [file.id, isTextOrCode, isEncrypted, isTextCut, streamUrl]);
 
   // Clean up decrypted blob URL
   useEffect(() => {
@@ -122,22 +137,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
   };
 
   const handleDownloadOriginal = () => {
-    fetch(downloadUrl, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      credentials: 'include',
-    })
-      .then((res) => res.blob())
-      .then((blob) => {
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = file.displayFilename;
-        document.body.appendChild(a);
-        a.click();
-        window.URL.revokeObjectURL(url);
-        document.body.removeChild(a);
-      })
-      .catch((err) => alert('Download failed: ' + err.message));
+    api.download(file.id).catch((err) => toast.error('Download failed: ' + err.message));
   };
 
   const handleDecrypt = async (e: React.FormEvent) => {
@@ -148,9 +148,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
     setDecryptionError(null);
 
     try {
-      const res = await fetch(downloadUrl, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
+      const res = await fetch(await api.fileUrl(file.id, 'download'));
       if (!res.ok) throw new Error('Failed to download encrypted container');
 
       const encryptedBuffer = await res.arrayBuffer();
@@ -159,7 +157,8 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
       // Attempt to guess mime type from base filename
       const baseName = file.displayFilename.replace(/\.enc$/, '');
       let mime = 'application/octet-stream';
-      if (/\.(png|jpe?g|gif|webp|svg)$/i.test(baseName)) mime = 'image/png';
+      if (/\.svg$/i.test(baseName)) mime = 'image/svg+xml';
+      else if (/\.(png|jpe?g|gif|webp)$/i.test(baseName)) mime = 'image/png';
       else if (/\.(mp4|webm|mov)$/i.test(baseName)) mime = 'video/mp4';
       else if (/\.(mp3|wav|ogg)$/i.test(baseName)) mime = 'audio/mpeg';
       else if (/\.pdf$/i.test(baseName)) mime = 'application/pdf';
@@ -379,7 +378,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
           {(isTextOrCode || (decryptedBlobUrl && decryptedMimeType.startsWith('text/'))) && (
             <div className="w-full h-[72vh] flex flex-col bg-zinc-900 border border-zinc-800 rounded-lg overflow-hidden shadow-2xl">
               <div className="px-4 py-2 bg-zinc-950 border-b border-zinc-800 flex items-center justify-between text-xs text-zinc-400 font-mono">
-                <span>{textContent ? `${textContent.split('\n').length} lines` : 'Loading...'}</span>
+                <span>{textContent === null ? (textError ? 'Unavailable' : 'Loading...') : isTextCut ? 'First 1 MB. Download the file to see all of it.' : `${textContent.split('\n').length} lines`}</span>
                 {textContent && (
                   <button
                     onClick={() => copyToClipboard(textContent, 'code')}
@@ -391,7 +390,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
                 )}
               </div>
               <div className="flex-1 overflow-auto p-4 font-mono text-xs text-zinc-200 leading-relaxed whitespace-pre selection:bg-zinc-800">
-                {loadingText ? (
+                {loadingText || (textContent === null && !textError) ? (
                   <div className="flex items-center justify-center h-full text-zinc-500 gap-2">
                     <RefreshCw className="h-4 w-4 animate-spin" />
                     <span>Loading content...</span>
@@ -422,7 +421,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
                   <span className="text-zinc-200 tabular-nums">{formatBytes(file.sizeBytes)}</span>
                 </div>
                 <div className="flex justify-between text-zinc-400">
-                  <span>Target Node:</span>
+                  <span>Stored on:</span>
                   <span className="text-zinc-300 truncate max-w-[180px]">{file.driveAccountEmail}</span>
                 </div>
                 {file.checksumSha256 && (
@@ -444,7 +443,7 @@ export const FilePreviewModal: React.FC<FilePreviewModalProps> = ({ file, onClos
                 className="w-full py-2 bg-zinc-100 hover:bg-white text-zinc-950 text-xs font-medium rounded-md transition flex items-center justify-center gap-2"
               >
                 <Download className="h-3.5 w-3.5" />
-                <span>Download Binary Payload</span>
+                <span>Download</span>
               </button>
             </div>
           )}

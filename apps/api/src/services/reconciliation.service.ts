@@ -219,6 +219,13 @@ export class ReconciliationService {
     const corrected: ReconciledAccountRecord[] = [];
 
     await prisma.$transaction(async (tx) => {
+      // Lock first, sum second: a sum taken before the lock would wipe out a reservation made in between.
+      await tx.$queryRaw`
+        SELECT id FROM drive_accounts
+        WHERE reserved_bytes > 0 AND (${userId}::uuid IS NULL OR user_id = ${userId}::uuid)
+        ORDER BY id
+        FOR UPDATE;
+      `;
       const drifted = await tx.$queryRaw<Array<DriftRow>>`
         SELECT
           da.id AS account_id,

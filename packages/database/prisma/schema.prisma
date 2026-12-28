@@ -168,7 +168,7 @@ model File {
   originalFilename String      @map("original_filename") @db.VarChar(1000)
   displayFilename  String      @map("display_filename") @db.VarChar(1000)
   mimeType        String       @default("application/octet-stream") @map("mime_type") @db.VarChar(255)
-  // sizeBytes: exact size in bytes. Must be > 0. Validated before upload starts.
+  // sizeBytes: exact size in bytes; 0 for empty files. Validated before upload starts.
   sizeBytes       BigInt       @map("size_bytes") @db.BigInt
   uploadStatus    UploadStatus @default(PENDING) @map("upload_status")
   // SHA-256 of file contents. Populated post-upload. NULL during upload.

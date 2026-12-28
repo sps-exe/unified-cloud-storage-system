@@ -291,7 +291,7 @@ export class AuthService {
         (
           SELECT COUNT(*)::int
           FROM files f
-          WHERE f.user_id = u.id AND f.is_deleted = FALSE
+          WHERE f.user_id = u.id AND f.is_deleted = FALSE AND f.upload_status = 'COMPLETED'
         ) AS "totalFilesCount"
       FROM users u
       LEFT JOIN drive_accounts da ON da.user_id = u.id

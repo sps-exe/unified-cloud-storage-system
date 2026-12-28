@@ -55,7 +55,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={onOpenWebdav}
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 hover:border-zinc-700 transition"
-            title="Mount native network drive via WebDAV RFC 4918"
+            title="Open your files as a network drive"
           >
             <Folder className="h-3.5 w-3.5 text-zinc-400" />
             <span className="hidden sm:inline">WebDAV</span>
@@ -76,7 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           <button
             onClick={onOpenAdmin}
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 hover:border-zinc-700 transition"
-            title="System Diagnostics & Consistency State Machine"
+            title="System health"
           >
             <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
             <span className="hidden sm:inline">Health</span>

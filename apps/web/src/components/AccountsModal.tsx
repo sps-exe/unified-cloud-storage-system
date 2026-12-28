@@ -87,7 +87,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({
               </span>
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
-              Each connected account contributes its Google Drive quota to the unified virtual storage pool.
+              Each connected account contributes its Google Drive quota to the storage pool.
             </p>
           </div>
           <button
