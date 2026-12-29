@@ -70,6 +70,8 @@ model User {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   email        String   @unique @db.VarChar(255)
   passwordHash String   @map("password_hash") @db.VarChar(255)
+  // Bumped on sign-out, so refresh tokens issued before it stop working
+  tokenVersion Int      @default(0) @map("token_version")
   // Display name — optional, defaults to email prefix on first login
   displayName  String?  @map("display_name") @db.VarChar(100)
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
@@ -168,7 +170,7 @@ model File {
   originalFilename String      @map("original_filename") @db.VarChar(1000)
   displayFilename  String      @map("display_filename") @db.VarChar(1000)
   mimeType        String       @default("application/octet-stream") @map("mime_type") @db.VarChar(255)
-  // sizeBytes: exact size in bytes. Must be > 0. Validated before upload starts.
+  // sizeBytes: exact size in bytes; 0 for empty files. Validated before upload starts.
   sizeBytes       BigInt       @map("size_bytes") @db.BigInt
   uploadStatus    UploadStatus @default(PENDING) @map("upload_status")
   // SHA-256 of file contents. Populated post-upload. NULL during upload.

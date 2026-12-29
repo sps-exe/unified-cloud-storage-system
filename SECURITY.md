@@ -6,6 +6,9 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
 
 ## 🔒 Security Architecture Highlights
 
+### Sessions
+- Signing out revokes every refresh token of the account (a version number checked on each refresh). Access tokens already handed out last at most 15 minutes.
+
 ### 1. Zero-Plaintext OAuth Tokens (AES-256-GCM)
 - All Google OAuth 2.0 refresh tokens stored in the `drive_accounts` table are encrypted at rest using **AES-256-GCM**.
 - Each encryption operation generates a cryptographically random **12-byte initialization vector (IV)** and computes a **16-byte authentication tag**.
@@ -25,9 +28,9 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
   ```
 - This ensures UCSS can only create, view, and modify files that UCSS itself has created inside its dedicated root folder (`_UCSS_ROOT_`). It cannot access, read, or delete personal photos, documents, or spreadsheets in your Google Drive.
 
-### 3. Anti-CSRF Cryptographic State Validation
-- Initiating account linking signs and encrypts a state payload containing the authenticated `userId`, a timestamp, and HMAC verification.
-- Incoming callbacks to `/api/oauth/google/callback` verify the state envelope to eliminate cross-site request forgery and authorization code injection.
+### 3. Google connection tied to one browser
+- Starting a connection sets a random one-time value in an HttpOnly cookie. The same value travels, encrypted together with the user's ID and the time, in the OAuth `state`.
+- `/api/oauth/google/callback` only goes on when both match and the state is under 10 minutes old. A connect link opened in someone else's browser is refused, so nobody can be tricked into adding their Drive to another person's pool.
 
 ### 4. Row-Level Tenant Isolation & Advisory Locks
 - Every database query enforces strict tenant isolation:
@@ -38,7 +41,13 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
   ```sql
   SELECT pg_advisory_xact_lock(hashtext('alloc_' || account_id::text));
   ```
-- This prevents concurrency exploits and cross-tenant data leaks.
+- Two uploads at the same moment can never be promised the same space.
+
+### 5. Uploaded files cannot run scripts
+- File contents are served with `Content-Security-Policy: sandbox` and `nosniff`, so an uploaded web page opened by its link cannot use the viewer's login.
+
+### 6. Sample mode
+- Off unless `SAMPLE_MODE=true`. Sample users have no password, cannot connect a real Google account, may upload 25 MB per file, and are deleted after 6 hours or at a restart. At most 40 exist at once.
 
 ---
 

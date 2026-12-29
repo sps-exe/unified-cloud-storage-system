@@ -1,588 +1,139 @@
-import React, { useState, useRef, useEffect } from 'react';
-import { X, UploadCloud, File, AlertCircle, HardDrive, Lock, Key, Folder, CheckCircle2 } from './icons';
-import { api, formatBytes, uploadWithProgress } from '../lib/api';
-import { encryptFileClientSide } from '../lib/zk-crypto';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Upload, File as FileIcon, Lock, Folder } from './icons';
+import { formatBytes } from '../lib/api';
 import { extractFilesFromDataTransfer, type QueuedFile } from '../lib/file-tree';
-import { useToast } from './Toast';
-import type { DriveAccountDto } from '@ucss/shared';
+import { kindOf } from '../lib/kinds';
+import { Problem, Sheet } from './Sheet';
+import type { UploadItem } from '../lib/use-uploads';
+import type { DriveAccountDetailDto } from '@ucss/shared';
 
 interface UploadModalProps {
-  isOpen: boolean;
   onClose: () => void;
-  accounts: DriveAccountDto[];
-  onUploadComplete: () => void;
-  initialFile?: File | null;
-  initialFiles?: File[] | null;
+  accounts: DriveAccountDetailDto[];
+  initialFiles: QueuedFile[];
   maxUploadBytes?: number;
+  onStart: (items: UploadItem[]) => void;
 }
 
-export const UploadModal: React.FC<UploadModalProps> = ({
-  isOpen,
-  onClose,
-  accounts,
-  onUploadComplete,
-  initialFile = null,
-  initialFiles = null,
-  maxUploadBytes,
-}) => {
-  const toast = useToast();
-  const [dragOver, setDragOver] = useState(false);
-  const [queue, setQueue] = useState<QueuedFile[]>([]);
-  const [displayName, setDisplayName] = useState('');
-  const [selectedAccountId, setSelectedAccountId] = useState<string>('auto');
-  const [isUploading, setIsUploading] = useState(false);
-  const [currentFileIndex, setCurrentFileIndex] = useState(0);
-  const [currentFileProgress, setCurrentFileProgress] = useState(0);
-  const [overallProgress, setOverallProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [encryptVault, setEncryptVault] = useState(false);
-  const [vaultPassphrase, setVaultPassphrase] = useState('');
+export const UploadModal: React.FC<UploadModalProps> = ({ onClose, accounts, initialFiles, maxUploadBytes, onStart }) => {
+  const [queue, setQueue] = useState<QueuedFile[]>(initialFiles);
+  const [displayName, setDisplayName] = useState(initialFiles.length === 1 ? initialFiles[0]!.relativePath : '');
+  const [driveId, setDriveId] = useState('auto');
+  const [lock, setLock] = useState(false);
+  const [passphrase, setPassphrase] = useState('');
+  const [repeat, setRepeat] = useState('');
+  const [over, setOver] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const folderInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { folderInput.current?.setAttribute('webkitdirectory', ''); }, [queue.length]);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const folderInputRef = useRef<HTMLInputElement>(null);
-
-  // Set webkitdirectory attribute on folder input
-  useEffect(() => {
-    if (folderInputRef.current) {
-      folderInputRef.current.setAttribute('webkitdirectory', '');
-      folderInputRef.current.setAttribute('directory', '');
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (initialFiles && initialFiles.length > 0) {
-      const q: QueuedFile[] = initialFiles.map((f) => ({
-        file: f,
-        relativePath: f.webkitRelativePath || f.name,
-      }));
-      setQueue(q);
-      if (q.length === 1) setDisplayName(q[0].file.name);
-      setError(null);
-    } else if (initialFile) {
-      setQueue([{ file: initialFile, relativePath: initialFile.name }]);
-      setDisplayName(initialFile.name);
-      setError(null);
-    }
-  }, [initialFile, initialFiles]);
-
-  if (!isOpen) return null;
-
-  // Active accounts with highest headroom
-  const activeAccounts = accounts.filter((a) => a.status === 'ACTIVE');
-  const bestAccount = [...activeAccounts].sort((a, b) => {
-    const availA = Number(a.quotaAvailableBytes) || 0;
-    const availB = Number(b.quotaAvailableBytes) || 0;
-    return availB - availA;
-  })[0];
-
-  const targetAccount = selectedAccountId === 'auto'
-    ? bestAccount
-    : (activeAccounts.find((a) => a.id === selectedAccountId) || bestAccount);
-
-  const totalBatchBytes = queue.reduce((sum, item) => sum + item.file.size, 0);
-
-  // Extract folder name if files belong to a common directory
-  const detectedFolderName = (() => {
-    if (queue.length <= 1) return null;
-    const paths = queue.map((q) => q.relativePath).filter((p) => p.includes('/'));
-    if (paths.length === 0) return null;
-    const firstSegment = paths[0].split('/')[0];
-    const allMatch = paths.every((p) => p.startsWith(`${firstSegment}/`));
-    return allMatch ? firstSegment : null;
-  })();
-
-  const handleFilesSelected = (fileList: FileList | null) => {
-    if (!fileList || fileList.length === 0) return;
-    const q: QueuedFile[] = [];
-    for (let i = 0; i < fileList.length; i++) {
-      const f = fileList[i];
-      q.push({ file: f, relativePath: f.webkitRelativePath || f.name });
-    }
-    setQueue(q);
-    if (q.length === 1) setDisplayName(q[0].file.name);
-    setError(null);
+  const choose = (files: QueuedFile[]) => {
+    if (files.length === 0) return;
+    setQueue(files);
+    setDisplayName(files.length === 1 ? files[0]!.relativePath : '');
   };
+  const fromInput = (list: FileList | null) => choose(Array.from(list ?? []).map((file) => ({ file, relativePath: file.webkitRelativePath || file.name })));
 
-  const handleDrop = async (e: React.DragEvent) => {
+  const drives = accounts.filter((a) => a.status === 'ACTIVE').sort((a, b) => Number(b.usableBytes) - Number(a.usableBytes));
+  const best = drives[0];
+  const target = drives.find((d) => d.id === driveId) ?? best;
+  const total = queue.reduce((sum, q) => sum + q.file.size, 0);
+  const biggest = queue.reduce<QueuedFile | null>((top, q) => (!top || q.file.size > top.file.size ? q : top), null);
+
+  const problem = !best ? 'Connect a drive first. Without one there is no place to put a file.'
+    : biggest && maxUploadBytes && biggest.file.size > maxUploadBytes ? `${biggest.file.name} is ${formatBytes(biggest.file.size)}. The biggest file allowed here is ${formatBytes(maxUploadBytes)}.`
+    : biggest && target && biggest.file.size > Number(target.usableBytes) ? `${biggest.file.name} is ${formatBytes(biggest.file.size)}, but ${driveId === 'auto' ? 'the drive with the most room' : 'this drive'} can take ${formatBytes(target.usableBytes)}. UCSS never cuts a file into pieces.`
+    : null;
+  // With several files the ones that fit still go; with one, or none that fits, there is nothing to send.
+  const fits = queue.filter((q) => (!maxUploadBytes || q.file.size <= maxUploadBytes) && (!target || q.file.size <= Number(target.usableBytes))).length;
+  const lockProblem = lock && (passphrase.trim().length < 8 ? 'Use at least 8 characters.' : passphrase !== repeat ? 'The two passphrases are not the same yet.' : null);
+
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    setDragOver(false);
-    try {
-      const files = await extractFilesFromDataTransfer(e.dataTransfer);
-      if (files.length > 0) {
-        setQueue(files);
-        if (files.length === 1) setDisplayName(files[0].file.name);
-        setError(null);
-      }
-    } catch {
-      // Fallback to standard files list
-      handleFilesSelected(e.dataTransfer.files);
-    }
-  };
-
-  const removeItem = (index: number) => {
-    const updated = queue.filter((_, i) => i !== index);
-    setQueue(updated);
-    if (updated.length === 1) setDisplayName(updated[0].file.name);
-  };
-
-  // Upload a single file with pre-flight reservation & pass-through streaming
-  const uploadSingleItem = async (
-    item: QueuedFile,
-    overrideDisplayName?: string,
-  ): Promise<void> => {
-    let fileToUpload = item.file;
-    let finalDisplayName = overrideDisplayName || item.relativePath || item.file.name;
-
-    if (encryptVault) {
-      if (!vaultPassphrase.trim()) {
-        throw new Error('Please enter a master passphrase for zero-knowledge encryption');
-      }
-      fileToUpload = await encryptFileClientSide(item.file, vaultPassphrase.trim());
-      if (!finalDisplayName.endsWith('.enc')) {
-        finalDisplayName = `${finalDisplayName}.enc`;
-      }
-    }
-
-    // Fail before reserving quota if the server would reject the file anyway
-    if (maxUploadBytes && fileToUpload.size > maxUploadBytes) {
-      throw new Error(`${item.file.name} is larger than this server's ${formatBytes(maxUploadBytes)} upload limit`);
-    }
-
-    // 1. Pre-flight allocation
-    const allocPayload: Record<string, unknown> = {
-      originalFilename: fileToUpload.name,
-      displayFilename: finalDisplayName,
-      fileSizeBytes: fileToUpload.size,
-      mimeType: encryptVault ? 'application/octet-stream' : (fileToUpload.type || 'application/octet-stream'),
-    };
-    if (selectedAccountId && selectedAccountId !== 'auto') {
-      allocPayload.driveAccountId = selectedAccountId;
-    }
-
-    const allocRes = await api.request<{
-      fileId: string;
-      uploadOperationId: string;
-      driveAccountId: string;
-      googleEmail: string;
-    }>('/api/files/allocate', {
-      method: 'POST',
-      body: JSON.stringify(allocPayload),
-    });
-
-    // 2. Multipart upload
-    const formData = new FormData();
-    formData.append('file', fileToUpload);
-    formData.append('fileId', allocRes.data.fileId);
-    formData.append('uploadOperationId', allocRes.data.uploadOperationId);
-    formData.append('displayFilename', finalDisplayName);
-    if (selectedAccountId && selectedAccountId !== 'auto') {
-      formData.append('driveAccountId', selectedAccountId);
-    }
-
-    await uploadWithProgress('/api/files/upload', formData, (fraction) => {
-      setCurrentFileProgress(Math.min(99, Math.round(fraction * 100)));
-    });
-  };
-
-  const handleBatchUpload = async () => {
-    if (queue.length === 0) return;
-
-    setIsUploading(true);
-    setError(null);
-    setCurrentFileIndex(0);
-    setCurrentFileProgress(0);
-    setOverallProgress(0);
-
-    try {
-      let successCount = 0;
-      const failures: string[] = [];
-      for (let i = 0; i < queue.length; i++) {
-        setCurrentFileIndex(i);
-        setCurrentFileProgress(0);
-
-        const currentItem = queue[i];
-        const nameOverride = (queue.length === 1 && displayName) ? displayName : undefined;
-
-        // One bad file must not abort the other 231; collect failures and report at the end.
-        try {
-          await uploadSingleItem(currentItem, nameOverride);
-          successCount++;
-        } catch (err) {
-          if (queue.length === 1) throw err;
-          failures.push(`${currentItem.file.name}: ${err instanceof Error ? err.message : 'failed'}`);
-        }
-
-        setCurrentFileProgress(100);
-        const overall = Math.round(((i + 1) / queue.length) * 100);
-        setOverallProgress(overall);
-      }
-
-      if (failures.length > 0) {
-        const msg = `${successCount} uploaded, ${failures.length} failed. First error: ${failures[0]}`;
-        setError(msg);
-        toast.error(msg);
-        setIsUploading(false);
-        onUploadComplete();
-        return;
-      }
-      if (queue.length === 1) {
-        toast.success(`Uploaded "${displayName || queue[0].file.name}" successfully!`);
-      } else {
-        toast.success(`Batch complete: ${successCount} files uploaded successfully!`);
-      }
-
-      setTimeout(() => {
-        setIsUploading(false);
-        onUploadComplete();
-        onClose();
-      }, 500);
-    } catch (err) {
-      const errMsg = err instanceof Error ? err.message : 'Upload failed';
-      setError(errMsg);
-      toast.error(errMsg);
-      setIsUploading(false);
-    }
+    if (queue.length === 0 || !best || lockProblem || fits === 0) return;
+    onStart(queue.map((q) => ({
+      ...q,
+      ...(queue.length === 1 && displayName.trim() ? { displayName: displayName.trim() } : {}),
+      ...(driveId !== 'auto' ? { driveId } : {}),
+      ...(lock ? { passphrase: passphrase.trim() } : {}),
+    })));
+    onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 animate-in fade-in duration-150">
-      <div className="bg-zinc-900 border border-zinc-800 rounded-xl w-full max-w-lg shadow-2xl overflow-hidden">
-        {/* Header */}
-        <div className="px-6 py-4 border-b border-zinc-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <UploadCloud className="h-4 w-4 text-zinc-400" />
-            <h2 className="text-sm font-semibold text-zinc-100">
-              {queue.length > 1 ? 'Batch / Folder Upload' : 'Upload to Virtual Storage'}
-            </h2>
-          </div>
-          <button
-            onClick={onClose}
-            disabled={isUploading}
-            className="p-1.5 rounded-md text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition"
+    <Sheet title="Add files" onClose={onClose} width={620} intro={queue.length === 0 ? 'Pick files, or a whole folder. UCSS finds a drive with room for each one.' : `${queue.length} ${queue.length === 1 ? 'file' : 'files'}, ${formatBytes(total)}`}>
+      <form onSubmit={submit} className="space-y-5">
+        <input ref={fileInput} type="file" multiple hidden onChange={(e) => fromInput(e.target.files)} />
+        <input ref={folderInput} type="file" multiple hidden onChange={(e) => fromInput(e.target.files)} />
+        {queue.length === 0 ? (
+          <div
+            onDragOver={(e) => { e.preventDefault(); setOver(true); }}
+            onDragLeave={() => setOver(false)}
+            onDrop={async (e) => { e.preventDefault(); e.stopPropagation(); setOver(false); choose(await extractFilesFromDataTransfer(e.dataTransfer)); }}
+            className={`rounded-lg border-[3px] border-dashed border-ink px-5 py-9 text-center transition-colors ${over ? 'bg-signal' : 'bg-quay'}`}
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
-          {/* Dropzone */}
-          {queue.length === 0 ? (
-            <div
-              onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-              onDragLeave={() => setDragOver(false)}
-              onDrop={handleDrop}
-              className={`border border-dashed rounded-lg p-7 text-center transition ${
-                dragOver
-                  ? 'border-zinc-400 bg-zinc-800/40'
-                  : 'border-zinc-800 hover:border-zinc-700 bg-zinc-950/60'
-              }`}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => handleFilesSelected(e.target.files)}
-              />
-              <input
-                ref={folderInputRef}
-                type="file"
-                multiple
-                className="hidden"
-                onChange={(e) => handleFilesSelected(e.target.files)}
-              />
-
-              <UploadCloud className="h-8 w-8 text-zinc-400 mx-auto mb-2.5" />
-              <p className="text-xs font-medium text-zinc-200">
-                Drag & drop files or an entire folder here
-              </p>
-              <p className="text-[11px] text-zinc-500 mt-1 font-mono">
-                Preserves folder directory structures & auto-balances across Drive accounts
-              </p>
-
-              {/* Action Buttons */}
-              <div className="flex items-center justify-center gap-2.5 mt-4">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-xs font-medium rounded-md transition flex items-center gap-1.5"
-                >
-                  <File className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>Choose Files</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => folderInputRef.current?.click()}
-                  className="px-3 py-1.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 text-xs font-medium rounded-md transition flex items-center gap-1.5"
-                >
-                  <Folder className="h-3.5 w-3.5 text-amber-400" />
-                  <span>Choose Folder</span>
-                </button>
-              </div>
+            <p className="display text-2xl">Drop them here</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-3">
+              <button type="button" className="btn btn-main" onClick={() => fileInput.current?.click()}><FileIcon className="h-5 w-5" />Choose files</button>
+              <button type="button" className="btn btn-plain" onClick={() => folderInput.current?.click()}><Folder className="h-5 w-5" />Choose a folder</button>
             </div>
-          ) : queue.length === 1 ? (
-            /* Single file view */
-            <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3 flex items-center justify-between">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="h-8 w-8 rounded-md bg-zinc-900 border border-zinc-800 flex items-center justify-center text-zinc-400 shrink-0">
-                  <File className="h-4 w-4" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-medium text-zinc-200 truncate">{queue[0].file.name}</p>
-                  <p className="text-[11px] text-zinc-400 font-mono tabular-nums">{formatBytes(queue[0].file.size)}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => { setQueue([]); setDisplayName(''); }}
-                disabled={isUploading}
-                className="p-1 rounded text-zinc-400 hover:text-rose-400 transition"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            /* Multi-file / Folder batch view */
-            <div className="bg-zinc-950 border border-zinc-800 rounded-lg p-3 space-y-2.5">
-              <div className="flex items-center justify-between border-b border-zinc-800/80 pb-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="h-7 w-7 rounded-md bg-zinc-900 border border-zinc-800 flex items-center justify-center text-amber-400 shrink-0">
-                    <Folder className="h-3.5 w-3.5" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-zinc-200 truncate">
-                      {detectedFolderName ? `Folder: ${detectedFolderName}` : `Batch Queue: ${queue.length} files`}
-                    </p>
-                    <p className="text-[10px] text-zinc-400 font-mono tabular-nums">
-                      {queue.length} files • {formatBytes(totalBatchBytes)} total
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setQueue([])}
-                  disabled={isUploading}
-                  className="text-[11px] text-zinc-400 hover:text-rose-400 transition font-mono px-2 py-0.5 rounded border border-zinc-800 hover:border-zinc-700"
-                >
-                  Clear All
-                </button>
-              </div>
-
-              {/* Scrollable File Items */}
-              <div className="max-h-36 overflow-y-auto space-y-1 pr-1 font-mono text-[11px]">
-                {queue.map((item, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between p-1.5 rounded bg-zinc-900/60 border border-zinc-800/50 hover:border-zinc-700"
-                  >
-                    <div className="flex items-center gap-1.5 min-w-0 truncate">
-                      <File className="h-3 w-3 text-zinc-500 shrink-0" />
-                      <span className="truncate text-zinc-300">{item.relativePath}</span>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0 ml-2">
-                      <span className="text-zinc-500 tabular-nums">{formatBytes(item.file.size)}</span>
-                      {!isUploading && (
-                        <button
-                          type="button"
-                          onClick={() => removeItem(idx)}
-                          className="text-zinc-600 hover:text-rose-400"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Display Name Input (Only for single file) */}
-          {queue.length === 1 && (
-            <div>
-              <label className="block text-xs font-medium text-zinc-400 mb-1">
-                Display Name (Optional)
-              </label>
-              <input
-                type="text"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-                disabled={isUploading}
-                placeholder={queue[0].file.name}
-                className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-md text-xs text-zinc-200 placeholder-zinc-600 focus:outline-none focus:border-zinc-600 font-mono"
-              />
-            </div>
-          )}
-
-          {/* Destination Google Drive Account Selection */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs">
-              <label className="font-medium text-zinc-400 flex items-center gap-1.5">
-                <HardDrive className="h-3.5 w-3.5 text-zinc-400" />
-                <span>Target Google Drive Allocation</span>
-              </label>
-              <span className="text-[11px] text-zinc-500 font-mono">
-                {selectedAccountId === 'auto' ? 'Most free space first' : 'Pinned Account'}
-              </span>
-            </div>
-
-            <select
-              value={selectedAccountId}
-              onChange={(e) => setSelectedAccountId(e.target.value)}
-              disabled={isUploading || activeAccounts.length === 0}
-              className="w-full px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded-md text-xs text-zinc-200 focus:outline-none focus:border-zinc-600 font-mono"
-            >
-              <option value="auto">
-                Auto-Balance Across Nodes (Top Node: {bestAccount ? bestAccount.googleEmail : 'None'})
-              </option>
-              {activeAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.googleEmail} ({formatBytes(acc.quotaAvailableBytes)} free)
-                </option>
-              ))}
-            </select>
-
-            {targetAccount ? (
-              <div className="bg-zinc-950 border border-zinc-800/80 rounded-md p-2.5 flex items-center justify-between text-xs">
-                <span className="text-zinc-400 truncate max-w-[240px] font-mono text-[11px]">
-                  Routing to: <strong className="text-zinc-200">{targetAccount.googleEmail}</strong>
-                </span>
-                <span className="text-emerald-400 font-mono tabular-nums text-[11px] shrink-0">
-                  {formatBytes(targetAccount.quotaAvailableBytes)} headroom
-                </span>
-              </div>
-            ) : (
-              <div className="bg-amber-500/10 border border-amber-500/20 rounded-md p-2.5 flex items-center gap-2 text-xs text-amber-400">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>No active Google Drive accounts connected. Connect an account first.</span>
+          </div>
+        ) : (
+          <>
+            <ul className="max-h-52 overflow-y-auto rounded-lg border-2 border-ink divide-y-2 divide-quay">
+              {queue.map((q, i) => {
+                const kind = kindOf(q.file.name, q.file.type);
+                return (
+                  <li key={i} className="flex items-center gap-3 pl-3 pr-1 min-h-[48px]">
+                    <span className="h-7 w-9 grid place-items-center border-2 border-ink rounded-sm shrink-0" style={{ background: kind.color }}><kind.Icon className="h-4 w-4" /></span>
+                    <span className="grow min-w-0 text-[15px] truncate" title={q.relativePath}>{q.relativePath}</span>
+                    <span className="text-sm text-ink-soft tabular-nums whitespace-nowrap">{formatBytes(q.file.size)}</span>
+                    <button type="button" className="icon-btn" aria-label={`Leave out ${q.file.name}`} onClick={() => { const rest = queue.filter((_, n) => n !== i); setQueue(rest); setDisplayName(rest.length === 1 ? rest[0]!.relativePath : ''); }}><X className="h-4 w-4" /></button>
+                  </li>
+                );
+              })}
+            </ul>
+            {queue.length === 1 && (
+              <div>
+                <label className="label" htmlFor="up-name">Name in UCSS</label>
+                <input id="up-name" className="field" value={displayName} maxLength={1000} onChange={(e) => setDisplayName(e.target.value)} placeholder={queue[0]!.file.name} />
               </div>
             )}
-          </div>
-
-          {/* Zero-Knowledge Client-Side Encryption Toggle */}
-          <div className="p-3 bg-zinc-950 border border-zinc-800 rounded-lg space-y-2.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Lock className="h-4 w-4 text-amber-400" />
-                <div>
-                  <span className="text-xs font-medium text-zinc-200 block">Zero-Knowledge Vault</span>
-                  <span className="text-[10px] text-zinc-500 font-mono">Encrypt with AES-256-GCM before transmission</span>
-                </div>
-              </div>
-              <label className="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={encryptVault}
-                  onChange={(e) => setEncryptVault(e.target.checked)}
-                  disabled={isUploading}
-                  className="sr-only peer"
-                />
-                <div className="w-8 h-4 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-700 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-amber-500"></div>
-              </label>
-            </div>
-
-            {encryptVault && (
-              <div className="space-y-1.5 pt-2 border-t border-zinc-800/80">
-                <label className="text-[11px] text-zinc-400 block font-mono">
-                  Master Passphrase (NEVER sent to backend or Google)
-                </label>
-                <div className="relative">
-                  <Key className="absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
-                  <input
-                    type="password"
-                    value={vaultPassphrase}
-                    onChange={(e) => setVaultPassphrase(e.target.value)}
-                    placeholder="Enter strong encryption passphrase"
-                    disabled={isUploading}
-                    className="w-full pl-8 pr-3 py-1 bg-zinc-900 border border-zinc-800 rounded-md text-xs text-zinc-100 placeholder-zinc-600 focus:outline-none focus:border-amber-500 font-mono"
-                    required={encryptVault}
-                  />
-                </div>
+            {best && (
+              <div>
+                <label className="label" htmlFor="up-drive">Which drive</label>
+                <select id="up-drive" className="field" value={driveId} onChange={(e) => setDriveId(e.target.value)}>
+                  <option value="auto">Automatic: the one with the most room (now {best.googleEmail})</option>
+                  {drives.map((d) => <option key={d.id} value={d.id}>{d.googleEmail}, room for {formatBytes(d.usableBytes)}</option>)}
+                </select>
               </div>
             )}
-          </div>
-
-          {/* Progress bar */}
-          {isUploading && (
-            <div className="space-y-2 p-3 bg-zinc-950 border border-zinc-800 rounded-lg">
-              <div className="flex justify-between text-xs text-zinc-300 font-mono tabular-nums">
-                <span className="truncate max-w-[280px]">
-                  {queue.length > 1
-                    ? `[${currentFileIndex + 1}/${queue.length}] ${queue[currentFileIndex]?.file.name}`
-                    : `Streaming: ${queue[0]?.file.name}`}
+            <div className={`rounded-lg border-2 border-ink p-4 transition-colors ${lock ? 'bg-ink text-white' : 'bg-quay'}`}>
+              <label className="flex items-start gap-3 cursor-pointer min-h-[44px]">
+                <input type="checkbox" checked={lock} onChange={(e) => setLock(e.target.checked)} className="mt-1 h-6 w-6 accent-crane shrink-0" />
+                <span>
+                  <span className="font-bold flex items-center gap-2"><Lock className="h-4 w-4" />Lock before it leaves this computer</span>
+                  <span className={`block text-sm mt-0.5 ${lock ? 'text-white/85' : 'text-ink-soft'}`}>Google and this server only ever see scrambled bytes. If you forget the passphrase, nobody can open the file again.</span>
                 </span>
-                <span className="text-emerald-400">{currentFileProgress}%</span>
-              </div>
-              <div className="h-1.5 w-full bg-zinc-800 rounded-full overflow-hidden">
-                <div
-                  style={{ width: `${currentFileProgress}%` }}
-                  className="h-full bg-emerald-500 transition-all duration-200"
-                />
-              </div>
-
-              {queue.length > 1 && (
-                <div className="pt-1.5 border-t border-zinc-800/60">
-                  <div className="flex justify-between text-[11px] text-zinc-500 font-mono tabular-nums mb-1">
-                    <span>Overall Batch Progress</span>
-                    <span>{overallProgress}%</span>
-                  </div>
-                  <div className="h-1 w-full bg-zinc-800 rounded-full overflow-hidden">
-                    <div
-                      style={{ width: `${overallProgress}%` }}
-                      className="h-full bg-blue-500 transition-all duration-200"
-                    />
-                  </div>
+              </label>
+              {lock && (
+                <div className="mt-4 grid sm:grid-cols-2 gap-3">
+                  <div><label className="label !text-white" htmlFor="up-pass">Passphrase</label><input id="up-pass" type="password" autoComplete="new-password" className="field" value={passphrase} onChange={(e) => setPassphrase(e.target.value)} /></div>
+                  <div><label className="label !text-white" htmlFor="up-pass2">Type it again</label><input id="up-pass2" type="password" autoComplete="new-password" className="field" value={repeat} onChange={(e) => setRepeat(e.target.value)} /></div>
+                  {lockProblem && <p className="sm:col-span-2 text-sm font-semibold text-signal">{lockProblem}</p>}
                 </div>
               )}
             </div>
-          )}
-
-          {/* Error Message */}
-          {error && (
-            <div className="p-2.5 bg-rose-500/10 border border-rose-500/20 rounded-md text-xs text-rose-400 flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div className="px-6 py-3.5 bg-zinc-950/60 border-t border-zinc-800 flex items-center justify-between">
-          <div className="text-[11px] text-zinc-500 font-mono">
-            {queue.length > 0 && (
-              <span>
-                {queue.length} {queue.length === 1 ? 'file' : 'files'} selected ({formatBytes(totalBatchBytes)})
-              </span>
-            )}
+          </>
+        )}
+        {problem && <Problem>{problem}{fits > 0 && ' It is left out; the others still go.'}</Problem>}
+        {queue.length > 0 && (
+          <div className="sheet-actions sheet-end flex flex-wrap justify-end gap-3">
+            <button type="button" className="btn btn-plain" onClick={() => setQueue([])}>Pick others</button>
+            <button type="submit" className="btn btn-main" disabled={!best || Boolean(lockProblem) || fits === 0}><Upload className="h-5 w-5" />{queue.length === 1 ? 'Upload it' : `Upload ${queue.length} files`}</button>
           </div>
-          <div className="flex items-center gap-2.5">
-            <button
-              onClick={onClose}
-              disabled={isUploading}
-              className="px-3.5 py-1.5 text-xs text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800 rounded-md transition"
-            >
-              Cancel
-            </button>
-            <button
-              onClick={handleBatchUpload}
-              disabled={queue.length === 0 || isUploading || !bestAccount}
-              className="px-4 py-1.5 text-xs font-medium rounded-md bg-zinc-100 hover:bg-white disabled:opacity-50 text-zinc-950 transition flex items-center gap-2"
-            >
-              {isUploading ? (
-                <>
-                  <span className="h-3 w-3 border-2 border-zinc-950/30 border-t-zinc-950 rounded-full animate-spin" />
-                  <span>Uploading {queue.length > 1 ? `(${currentFileIndex + 1}/${queue.length})` : ''}...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>Start Upload {queue.length > 1 ? `(${queue.length} files)` : ''}</span>
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+        )}
+      </form>
+    </Sheet>
   );
 };

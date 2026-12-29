@@ -15,8 +15,22 @@ import type { ApiError } from '@ucss/shared';
 interface JwtPayload {
   sub: string;   // userId
   email: string;
+  /** Present on file link tokens only: the one file this token can read. */
+  file?: string;
   iat: number;
   exp: number;
+}
+
+/** Verifies a login token. File link tokens are refused: they travel in URLs. */
+export function verifyAccessToken(token: string): { id: string; email: string } {
+  const payload = jwt.verify(token, env.JWT_ACCESS_SECRET) as JwtPayload;
+  if (payload.file) throw new UnauthorizedError('Invalid or expired access token');
+  return { id: payload.sub, email: payload.email };
+}
+
+/** Token for <video>/<img>/download links: reads one file and outlives the 15 min login token, so long videos keep seeking. */
+export function signFileToken(user: { id: string; email: string }, fileId: string): string {
+  return jwt.sign({ sub: user.id, email: user.email, file: fileId }, env.JWT_ACCESS_SECRET, { expiresIn: '6h' });
 }
 
 // Extend Express Request to carry the authenticated user
@@ -35,27 +49,18 @@ declare global {
 export function requireAuth(req: Request, _res: Response, next: NextFunction): void {
   try {
     const authHeader = req.headers['authorization'];
-    let token: string | undefined;
+    // <img>/<video>/<iframe> can't send headers, so the file-content GETs also accept a file link token
+    const linkedFile = req.method === 'GET' ? /\/files\/([^/]+)\/(?:stream|download)$/.exec(req.originalUrl.split('?')[0]!)?.[1] : undefined;
 
     if (authHeader?.startsWith('Bearer ')) {
-      token = authHeader.slice(7);
-    } else if (
-      // <img>/<video>/<iframe> can't send headers, so only the file-content GETs accept ?token=
-      req.method === 'GET' &&
-      /\/files\/[^/]+\/(stream|download)$/.test(req.originalUrl.split('?')[0]!) &&
-      typeof req.query.token === 'string' &&
-      req.query.token
-    ) {
-      token = req.query.token;
-    }
-
-    if (!token) {
+      req.user = verifyAccessToken(authHeader.slice(7));
+    } else if (linkedFile && typeof req.query.token === 'string') {
+      const payload = jwt.verify(req.query.token, env.JWT_ACCESS_SECRET) as JwtPayload;
+      if (payload.file !== linkedFile) throw new UnauthorizedError('This link is not valid for this file');
+      req.user = { id: payload.sub, email: payload.email };
+    } else {
       throw new UnauthorizedError('Missing or malformed Authorization header');
     }
-
-    const payload = jwt.verify(token, env.JWT_ACCESS_SECRET) as JwtPayload;
-
-    req.user = { id: payload['sub'], email: payload['email'] };
     next();
   } catch (error) {
     if (error instanceof AppError) {
@@ -72,11 +77,11 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
  * validateBody — Validates req.body against a Zod schema.
  * Returns 400 with field-level errors if validation fails.
  */
-export function validateBody<T>(schema: ZodType<T, any, any>) {
+export function validateBody<T>(schema: ZodType<T>) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.body);
     if (!result.success) {
-      const firstIssue = result.error.errors[0];
+      const firstIssue = result.error.issues[0];
       const message = firstIssue?.message || 'Request body validation failed';
       next(
         new ValidationError(message, result.error.flatten()),
@@ -91,11 +96,11 @@ export function validateBody<T>(schema: ZodType<T, any, any>) {
 /**
  * validateQuery — Validates req.query against a Zod schema.
  */
-export function validateQuery<T>(schema: ZodType<T, any, any>) {
+export function validateQuery<T>(schema: ZodType<T>) {
   return (req: Request, _res: Response, next: NextFunction): void => {
     const result = schema.safeParse(req.query);
     if (!result.success) {
-      const firstIssue = result.error.errors[0];
+      const firstIssue = result.error.issues[0];
       const message = firstIssue?.message || 'Query parameter validation failed';
       next(
         new ValidationError(message, result.error.flatten()),
@@ -141,6 +146,14 @@ export function globalErrorHandler(
     };
 
     res.status(error.statusCode).json(body);
+    return;
+  }
+
+  // Express and its parsers put a 4xx status on errors the client caused (broken JSON, bad %-encoding)
+  const clientStatus = Number((error as { status?: unknown })?.status);
+  if (clientStatus >= 400 && clientStatus < 500) {
+    const body: ApiError = { ok: false, error: { code: 'BAD_REQUEST', message: 'The request could not be read' } };
+    res.status(clientStatus).json(body);
     return;
   }
 

@@ -44,7 +44,7 @@ export class AllocationService {
     const displayFilename = input.displayFilename?.trim() || originalFilename;
     const mimeType = input.mimeType || 'application/octet-stream';
     const safetyMargin = env.QUOTA_SAFETY_MARGIN_BYTES;
-    const marginMb = Number(safetyMargin / BigInt(1024 * 1024));
+    const mb = (bytes: bigint) => `${(Number(bytes) / 1024 ** 2).toFixed(1)} MB`;
 
     return await prisma.$transaction(async (tx) => {
       // 1. Select the account with the most available headroom that can fit this file, or the requested specific account
@@ -67,20 +67,20 @@ export class AllocationService {
             da.quota_limit_bytes::text,
             da.quota_used_bytes::text,
             da.reserved_bytes::text,
-            (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - ${safetyMargin}::bigint)::text AS effective_available
+            (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${safetyMargin}::bigint, da.quota_limit_bytes / 10))::text AS effective_available
           FROM drive_accounts da
           WHERE 
             da.id = ${driveAccountId}::uuid
             AND da.user_id = ${userId}::uuid
             AND da.status = 'ACTIVE'
-            AND (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - ${safetyMargin}::bigint) >= ${fileSizeBytes}::bigint
+            AND (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${safetyMargin}::bigint, da.quota_limit_bytes / 10)) >= ${fileSizeBytes}::bigint
           LIMIT 1
           FOR UPDATE;
         `;
         bestAccount = specific[0];
         if (!bestAccount) {
           throw new QuotaExceededError(
-            `The selected Google Drive account does not have sufficient available storage for this file (a ${marginMb} MB safety margin is enforced)`,
+            `The drive you picked has no room for this file (${mb(fileSizeBytes)}). Choose "Automatic" and UCSS will look for one that has.`,
           );
         }
       } else {
@@ -91,32 +91,33 @@ export class AllocationService {
             da.quota_limit_bytes::text,
             da.quota_used_bytes::text,
             da.reserved_bytes::text,
-            (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - ${safetyMargin}::bigint)::text AS effective_available
+            (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${safetyMargin}::bigint, da.quota_limit_bytes / 10))::text AS effective_available
           FROM drive_accounts da
           WHERE 
             da.user_id = ${userId}::uuid
             AND da.status = 'ACTIVE'
-            AND (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - ${safetyMargin}::bigint) >= ${fileSizeBytes}::bigint
+            AND (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${safetyMargin}::bigint, da.quota_limit_bytes / 10)) >= ${fileSizeBytes}::bigint
           ORDER BY 
-            (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes) DESC,
+            (da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${safetyMargin}::bigint, da.quota_limit_bytes / 10)) DESC,
             da.quota_last_synced_at ASC NULLS LAST
           LIMIT 1
           FOR UPDATE;
         `;
         bestAccount = eligible[0];
         if (!bestAccount) {
-          const [{ n } = { n: 0 }] = await tx.$queryRaw<Array<{ n: number }>>`
-            SELECT COUNT(*)::int AS n FROM drive_accounts WHERE user_id = ${userId}::uuid AND status = 'ACTIVE';
+          const [{ most } = { most: null }] = await tx.$queryRaw<Array<{ most: string | null }>>`
+            SELECT MAX((da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes - LEAST(${safetyMargin}::bigint, da.quota_limit_bytes / 10)))::text AS most
+            FROM drive_accounts da WHERE da.user_id = ${userId}::uuid AND da.status = 'ACTIVE';
           `;
-          if (n === 0) {
-            throw new AppError(409, 'NO_DRIVE_ACCOUNT', 'No Google Drive account is connected yet. Open Accounts and connect one first.');
+          if (most === null) {
+            throw new AppError(409, 'NO_DRIVE_ACCOUNT', 'No Google Drive account is connected yet. Open Drives and connect one first.');
           }
           logger.warn(
             { userId, fileSize: fileSizeBytes.toString() },
             'Storage allocation failed: insufficient capacity across all connected accounts',
           );
           throw new QuotaExceededError(
-            `No connected Google Drive account has sufficient storage for this file (a ${marginMb} MB safety margin is enforced)`,
+            `This file is ${mb(fileSizeBytes)}, but the drive with the most room can take ${mb(BigInt(most) > 0n ? BigInt(most) : 0n)}. UCSS never cuts a file into pieces, so one drive has to fit all of it.`,
           );
         }
       }
@@ -222,14 +223,15 @@ export class AllocationService {
   }
 
   /**
-   * Flags the file/operation as UPLOADING. Without this a long upload stays PENDING and the
-   * reconciler (5 min PENDING threshold) aborts it while bytes are still streaming.
+   * Claims a PENDING reservation for one upload; a second upload using the same reservation gets a 409.
+   * It also stops the reconciler (5 min PENDING threshold) from aborting it while bytes are still streaming.
    */
   static async markUploading(fileId: string, uploadOperationId: string): Promise<void> {
-    await prisma.$transaction([
+    const [claimed] = await prisma.$transaction([
       prisma.$executeRaw`UPDATE files SET upload_status = 'UPLOADING'::"UploadStatus", updated_at = NOW() WHERE id = ${fileId}::uuid AND upload_status = 'PENDING'::"UploadStatus";`,
       prisma.$executeRaw`UPDATE upload_operations SET status = 'UPLOADING'::"UploadStatus", updated_at = NOW() WHERE id = ${uploadOperationId}::uuid AND status = 'PENDING'::"UploadStatus";`,
     ]);
+    if (claimed === 0) throw new AppError(409, 'RESERVATION_USED', 'This upload reservation was already used or has expired');
   }
 
   /**
@@ -262,8 +264,8 @@ export class AllocationService {
     } = params;
 
     await prisma.$transaction(async (tx) => {
-      // 1. Update File record with final confirmed size
-      await tx.$executeRaw`
+      // 1. Update File record with final confirmed size (only if the reconciler has not given up on it)
+      const committed = await tx.$executeRaw`
         UPDATE files
         SET 
           upload_status = 'COMPLETED'::"UploadStatus",
@@ -271,8 +273,9 @@ export class AllocationService {
           drive_file_id = ${googleDriveFileId},
           checksum_sha256 = ${checksumSha256},
           updated_at = NOW()
-        WHERE id = ${fileId}::uuid;
+        WHERE id = ${fileId}::uuid AND upload_status = 'UPLOADING'::"UploadStatus";
       `;
+      if (committed === 0) throw new AppError(409, 'UPLOAD_ABORTED', 'This upload was already finished or timed out');
 
       // 2. Update UploadOperation record
       await tx.$executeRaw`
@@ -345,15 +348,16 @@ export class AllocationService {
       errorCode,
     } = params;
 
-    await prisma.$transaction(async (tx) => {
-      // 1. Update File status to FAILED
-      await tx.$executeRaw`
+    const released = await prisma.$transaction(async (tx) => {
+      // 1. Update File status to FAILED; if it is no longer in flight, its bytes were already released or committed
+      const failed = await tx.$executeRaw`
         UPDATE files
         SET 
           upload_status = 'FAILED'::"UploadStatus",
           updated_at = NOW()
-        WHERE id = ${fileId}::uuid;
+        WHERE id = ${fileId}::uuid AND upload_status IN ('PENDING'::"UploadStatus", 'UPLOADING'::"UploadStatus");
       `;
+      if (failed === 0) return false;
 
       // 2. Update UploadOperation
       await tx.$executeRaw`
@@ -374,8 +378,9 @@ export class AllocationService {
           updated_at = NOW()
         WHERE id = ${driveAccountId}::uuid;
       `;
+      return true;
     });
 
-    logger.warn({ fileId, error: errorMessage }, 'Upload failed — reservation released');
+    if (released) logger.warn({ fileId, error: errorMessage }, 'Upload failed — reservation released');
   }
 }

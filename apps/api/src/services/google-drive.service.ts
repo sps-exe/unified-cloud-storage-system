@@ -7,7 +7,8 @@
 // SECURITY PRINCIPLES:
 //   - Scope: strictly 'https://www.googleapis.com/auth/drive.file' (least privilege).
 //   - Refresh tokens are encrypted with AES-256-GCM before database insertion.
-//   - State parameter contains signed/encrypted userId to defeat OAuth CSRF attacks.
+//   - State parameter is encrypted and carries a nonce that must match a cookie in the browser that started
+//     the connection, so nobody can be tricked into adding their Drive to someone else's pool.
 //   - Automatic recovery: marks account TOKEN_EXPIRED if refresh token is revoked.
 // =============================================================================
 
@@ -17,6 +18,7 @@ import { env } from '../lib/env.js';
 import { encryptToken, decryptToken } from '../lib/crypto.js';
 import { AppError, UnauthorizedError, ExternalServiceError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { sampleDriveClient } from '../lib/sample-drive.js';
 import crypto from 'crypto';
 import stream from 'node:stream';
 
@@ -31,6 +33,10 @@ const DEFAULT_QUOTA_BYTES = BigInt(15 * 1024 * 1024 * 1024);
 
 export const ROOT_FOLDER_NAME = '_UCSS_ROOT_';
 
+export function isDriveFullError(error: unknown): boolean {
+  return /storage ?quota/i.test(error instanceof Error ? error.message : '');
+}
+
 export function isTokenRevokedError(error: unknown): boolean {
   if (!error) return false;
   if (error instanceof AppError && error.code === 'TOKEN_EXPIRED') return true;
@@ -41,7 +47,8 @@ export function isTokenRevokedError(error: unknown): boolean {
 /** Maps a raw Google error to TOKEN_EXPIRED (so callers can flag the account) or a generic 502. */
 function driveError(error: unknown, fallback: string): AppError {
   if (isTokenRevokedError(error)) {
-    return new AppError(401, 'TOKEN_EXPIRED', 'Google Drive access was revoked or expired. Reconnect the account.');
+    // Not 401: that would tell the browser or a mounted drive that the *UCSS* login is wrong.
+    return new AppError(409, 'TOKEN_EXPIRED', 'Google Drive access was revoked or expired. Reconnect the account.');
   }
   const reason = error instanceof Error ? error.message.replace(/\s+/g, ' ').slice(0, 200) : '';
   return new ExternalServiceError('Google Drive', reason ? `${fallback} (${reason})` : fallback);
@@ -85,26 +92,29 @@ export class GoogleDriveService {
   }
 
   /**
-   * Generates a tamper-proof state parameter encoding userId, timestamp, and nonce.
+   * Generates a tamper-proof state parameter encoding userId, timestamp, and the browser's nonce.
    */
-  static generateState(userId: string): string {
-    const nonce = crypto.randomBytes(16).toString('hex');
+  static generateState(userId: string, nonce: string): string {
     const timestamp = Date.now();
     const payload = JSON.stringify({ userId, timestamp, nonce });
     return encryptToken(payload);
   }
 
   /**
-   * Validates and decrypts the OAuth state parameter, ensuring it matches within 10 minutes.
+   * Decrypts the OAuth state parameter and checks its age (10 minutes) and that this browser started it.
    */
-  static verifyState(state: string): { userId: string } {
+  static verifyState(state: string, browserNonce: unknown): { userId: string } {
     try {
       const decrypted = decryptToken(state);
-      const data = JSON.parse(decrypted) as { userId: string; timestamp: number };
+      const data = JSON.parse(decrypted) as { userId: string; timestamp: number; nonce: string };
 
       // State expires after 10 minutes
       if (Date.now() - data.timestamp > 10 * 60 * 1000) {
         throw new UnauthorizedError('OAuth state has expired. Please initiate connection again.');
+      }
+
+      if (!data.nonce || browserNonce !== data.nonce) {
+        throw new UnauthorizedError(`This connection was started in a different browser. Open ${env.APP_URL} and press Connect again.`);
       }
 
       return { userId: data.userId };
@@ -117,9 +127,9 @@ export class GoogleDriveService {
   /**
    * Generates the Google authorization URL for connecting a Drive account.
    */
-  static getAuthorizationUrl(userId: string): string {
+  static getAuthorizationUrl(userId: string, nonce: string): string {
     const oauth2Client = this.getOAuth2Client();
-    const state = this.generateState(userId);
+    const state = this.generateState(userId, nonce);
 
     return oauth2Client.generateAuthUrl({
       access_type: 'offline', // CRITICAL: required to receive a refresh_token
@@ -187,11 +197,14 @@ export class GoogleDriveService {
    * Instantiates an authenticated Google Drive client for an account.
    */
   static getAuthenticatedClient(encryptedRefreshToken: string): drive_v3.Drive {
+    const token = decryptToken(encryptedRefreshToken);
+    const sample = sampleDriveClient(token);
+    if (sample) return sample;
     // Reuse one client per account so its access token (~1h) is not re-minted on every call.
     let oauth2Client = oauthClientCache.get(encryptedRefreshToken);
     if (!oauth2Client) {
       oauth2Client = this.getOAuth2Client();
-      oauth2Client.setCredentials({ refresh_token: decryptToken(encryptedRefreshToken) });
+      oauth2Client.setCredentials({ refresh_token: token });
       if (oauthClientCache.size >= 200) oauthClientCache.delete(oauthClientCache.keys().next().value!);
       oauthClientCache.set(encryptedRefreshToken, oauth2Client);
     }

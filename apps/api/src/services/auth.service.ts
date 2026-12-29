@@ -17,9 +17,9 @@ import {
   ConflictError,
   ForbiddenError,
   UnauthorizedError,
-  NotFoundError,
 } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { isSampleEmail, sampleEmailPattern } from '../lib/sample-drive.js';
 
 const SALT_ROUNDS = 12;
 
@@ -36,6 +36,7 @@ export interface UserProfile {
 }
 
 export interface UserWithStats extends UserProfile {
+  isSample: boolean;
   storage: {
     totalQuotaBytes: string;
     totalUsedBytes: string;
@@ -51,7 +52,7 @@ export class AuthService {
   /**
    * Generates a 15-minute access token and a 7-day refresh token.
    */
-  static generateTokens(userId: string, email: string): TokenPair {
+  static generateTokens(userId: string, email: string, version = 0): TokenPair {
     const accessToken = jwt.sign(
       { sub: userId, email },
       env.JWT_ACCESS_SECRET,
@@ -59,7 +60,7 @@ export class AuthService {
     );
 
     const refreshToken = jwt.sign(
-      { sub: userId, email, type: 'refresh' },
+      { sub: userId, email, type: 'refresh', v: version },
       env.JWT_REFRESH_SECRET,
       { expiresIn: (env.JWT_REFRESH_EXPIRES_IN || '7d') as any },
     );
@@ -77,6 +78,8 @@ export class AuthService {
     displayName?: string;
   }): Promise<{ user: UserProfile; tokens: TokenPair }> {
     const normalizedEmail = input.email.toLowerCase().trim();
+
+    if (isSampleEmail(normalizedEmail)) throw new ForbiddenError('This email address cannot be used');
 
     // Self-hosters can close signups once their own account exists (the first user is always allowed).
     if (!env.ALLOW_REGISTRATION && (await this.countUsers()) > 0) {
@@ -144,14 +147,15 @@ export class AuthService {
     const normalizedEmail = email.toLowerCase().trim();
 
     const [user] = await prisma.$queryRaw<
-      Array<UserProfile & { password_hash: string }>
+      Array<UserProfile & { password_hash: string; token_version: number }>
     >`
       SELECT 
         id,
         email,
         password_hash,
         display_name AS "displayName",
-        created_at AS "createdAt"
+        created_at AS "createdAt",
+        token_version
       FROM users
       WHERE LOWER(email) = LOWER(${normalizedEmail})
       LIMIT 1
@@ -196,7 +200,7 @@ export class AuthService {
 
     logger.info({ userId: user.id, email: user.email }, 'User logged in successfully');
 
-    const tokens = this.generateTokens(user.id, user.email);
+    const tokens = this.generateTokens(user.id, user.email, user.token_version);
     const userProfile: UserProfile = {
       id: user.id,
       email: user.email,
@@ -208,7 +212,7 @@ export class AuthService {
   }
 
   static async countUsers(): Promise<number> {
-    const [row] = await prisma.$queryRaw<Array<{ n: number }>>`SELECT COUNT(*)::int AS n FROM users`;
+    const [row] = await prisma.$queryRaw<Array<{ n: number }>>`SELECT COUNT(*)::int AS n FROM users WHERE email NOT LIKE ${sampleEmailPattern}`;
     return row?.n ?? 0;
   }
 
@@ -221,6 +225,7 @@ export class AuthService {
         sub: string;
         email: string;
         type?: string;
+        v?: number;
       };
 
       if (payload.type !== 'refresh') {
@@ -228,13 +233,14 @@ export class AuthService {
       }
 
       // Verify user still exists in database
-      const [user] = await prisma.$queryRaw<Array<{ id: string; email: string }>>`
-        SELECT id, email FROM users WHERE id = ${payload.sub}::uuid LIMIT 1
+      const [user] = await prisma.$queryRaw<Array<{ id: string; email: string; token_version: number }>>`
+        SELECT id, email, token_version FROM users WHERE id = ${payload.sub}::uuid LIMIT 1
       `;
 
       if (!user) {
         throw new UnauthorizedError('User account associated with token no longer exists');
       }
+      if (user.token_version !== (payload.v ?? 0)) throw new UnauthorizedError('You signed out. Sign in again');
 
       const accessToken = jwt.sign(
         { sub: user.id, email: user.email },
@@ -247,6 +253,19 @@ export class AuthService {
       if (error instanceof AppError) throw error;
       throw new UnauthorizedError('Invalid or expired refresh token');
     }
+  }
+
+  /** Ends every session of this user: refresh tokens issued before now stop working. */
+  static async signOut(refreshToken: unknown): Promise<void> {
+    if (typeof refreshToken !== 'string') return;
+    let payload: { sub: string; type?: string; v?: number };
+    try {
+      payload = jwt.verify(refreshToken, env.JWT_REFRESH_SECRET) as typeof payload;
+    } catch {
+      return; // already useless
+    }
+    if (payload.type !== 'refresh') return;
+    await prisma.$executeRaw`UPDATE users SET token_version = token_version + 1 WHERE id = ${payload.sub}::uuid AND token_version = ${payload.v ?? 0}`;
   }
 
   /**
@@ -274,16 +293,16 @@ export class AuthService {
         u.email,
         u.display_name AS "displayName",
         u.created_at AS "createdAt",
-        COALESCE(SUM(da.quota_limit_bytes), 0)::text AS "totalQuotaBytes",
-        COALESCE(SUM(da.quota_used_bytes), 0)::text AS "totalUsedBytes",
-        COALESCE(SUM(da.reserved_bytes), 0)::text AS "totalReservedBytes",
+        COALESCE(SUM(da.quota_limit_bytes) FILTER (WHERE da.status = 'ACTIVE'), 0)::text AS "totalQuotaBytes",
+        COALESCE(SUM(da.quota_used_bytes) FILTER (WHERE da.status = 'ACTIVE'), 0)::text AS "totalUsedBytes",
+        COALESCE(SUM(da.reserved_bytes) FILTER (WHERE da.status = 'ACTIVE'), 0)::text AS "totalReservedBytes",
         COALESCE(
           SUM(
             GREATEST(
               0::bigint,
               da.quota_limit_bytes - da.quota_used_bytes - da.reserved_bytes
             )
-          ),
+          ) FILTER (WHERE da.status = 'ACTIVE'), -- only drives that can take a file count as space
           0
         )::text AS "totalAvailableBytes",
         COUNT(da.id) FILTER (WHERE da.status = 'ACTIVE')::int AS "activeAccountsCount",
@@ -291,7 +310,7 @@ export class AuthService {
         (
           SELECT COUNT(*)::int
           FROM files f
-          WHERE f.user_id = u.id AND f.is_deleted = FALSE
+          WHERE f.user_id = u.id AND f.is_deleted = FALSE AND f.upload_status = 'COMPLETED'
         ) AS "totalFilesCount"
       FROM users u
       LEFT JOIN drive_accounts da ON da.user_id = u.id
@@ -301,7 +320,7 @@ export class AuthService {
     `;
 
     if (!row) {
-      throw new NotFoundError('User');
+      throw new UnauthorizedError('This account no longer exists');
     }
 
     return {
@@ -309,6 +328,7 @@ export class AuthService {
       email: row.email,
       displayName: row.displayName,
       createdAt: row.createdAt,
+      isSample: isSampleEmail(row.email),
       storage: {
         totalQuotaBytes: row.totalQuotaBytes,
         totalUsedBytes: row.totalUsedBytes,

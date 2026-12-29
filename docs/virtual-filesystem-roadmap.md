@@ -11,7 +11,7 @@ Elevate the Unified Cloud Storage System into an elite virtual filesystem with n
   - Verified: `curl -I -H "Range: bytes=0-100" http://localhost:4000/api/files/:id/stream` returns `HTTP/1.1 206 Partial Content`.
 
 - [x] **Task 2: Native WebDAV RFC 4918 Router** (`routes/webdav.ts`)
-  - Full RFC 4918 compliance supporting `PROPFIND`, `OPTIONS`, `GET`, `PUT`, `DELETE`, `MOVE`, `LOCK`, `UNLOCK`.
+  - The parts of RFC 4918 that desktop clients need, on a flat drive (no sub-folders): `PROPFIND`, `OPTIONS`, `GET`, `PUT`, `DELETE`, `MOVE`, `LOCK`, `UNLOCK`.
   - Supports both HTTP Basic Authentication (for native OS mounts) and Bearer JWTs.
   - Verified: `curl -X OPTIONS http://localhost:4000/webdav` returns `DAV: 1, 2` with complete capability verbs.
 
@@ -30,7 +30,7 @@ Elevate the Unified Cloud Storage System into an elite virtual filesystem with n
 
 - [x] **Task 5: Client-Side Zero-Knowledge Encryption Vault** (`apps/web/src/lib/zk-crypto.ts`)
   - Browser-native Web Crypto API AES-GCM 256-bit client-side encryption.
-  - PBKDF2 key derivation with 100,000 SHA-256 iterations and 16-byte cryptographically secure salts.
+  - PBKDF2 key derivation with 600,000 SHA-256 iterations and 16-byte cryptographically secure salts.
   - Plaintext data never touches the wire or Google servers; only encrypted ciphertext is transmitted.
 
 - [x] **Task 6: Seamless UI Integration & WebDAV Connection Modal** (`WebdavModal.tsx`, `Navbar.tsx`, `FileManager.tsx`)

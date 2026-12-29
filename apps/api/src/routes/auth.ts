@@ -16,13 +16,13 @@ export const authRouter = Router();
 
 export const registerSchema = z.object({
   email: z
-    .string({ required_error: 'Email is required' })
+    .string({ error: 'Email is required' })
     .email('Please provide a valid email address')
     .max(255, 'Email cannot exceed 255 characters')
     .toLowerCase()
     .trim(),
   password: z
-    .string({ required_error: 'Password is required' })
+    .string({ error: 'Password is required' })
     .min(8, 'Password must be at least 8 characters')
     .max(100, 'Password cannot exceed 100 characters')
     .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
@@ -128,8 +128,8 @@ authRouter.post(
 authRouter.post('/refresh', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const rawToken =
-      req.cookies?.[REFRESH_COOKIE_NAME] ??
-      req.body?.refreshToken;
+      req.body?.refreshToken ??
+      req.cookies?.[REFRESH_COOKIE_NAME];
 
     if (!rawToken || typeof rawToken !== 'string') {
       throw new UnauthorizedError('Refresh token required');
@@ -152,7 +152,12 @@ authRouter.post('/refresh', async (req: Request, res: Response, next: NextFuncti
 });
 
 // ─── POST /api/auth/logout ────────────────────────────────────────────────────
-authRouter.post('/logout', (_req: Request, res: Response) => {
+authRouter.post('/logout', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await AuthService.signOut(req.body?.refreshToken ?? req.cookies?.[REFRESH_COOKIE_NAME]);
+  } catch (error) {
+    return next(error);
+  }
   clearRefreshCookie(res);
   const response: ApiResponse<{ message: string }> = {
     ok: true,

@@ -1,0 +1,96 @@
+/* The harbour. Everything that moves uses transform or opacity only. */
+.harbour-wrap { height: 100%; display: flex; flex-direction: column; scroll-margin: 76px 0 12px; }
+.harbour { position: relative; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; background: #ffc21a; }
+.harbour::-webkit-scrollbar { display: none; }
+.harbour .scene { position: relative; height: 100%; min-width: 100%; overflow: hidden; }
+.harbour .sun { position: absolute; border-radius: 50%; background: #ffdb70; }
+
+.harbour .rail { position: absolute; left: 0; right: 0; height: 14px; background: #f0451e; border-block: 3px solid #101b3a; }
+.harbour .leg { position: absolute; width: 10px; background: #f0451e; border-inline: 2px solid #101b3a; }
+
+.harbour .trolley { position: absolute; top: 0; left: 0; width: 0; height: 100%; will-change: transform; z-index: 6; pointer-events: none; }
+/* One window on one side: two round things side by side would read as a face. */
+.harbour .cab { position: absolute; left: -36px; width: 72px; height: 34px; background: #101b3a; border-radius: 4px; }
+.harbour .cab::before { content: ''; position: absolute; left: 8px; top: 8px; width: 24px; height: 16px; background: #8fc1ff; border-radius: 2px; }
+.harbour .cab::after { content: ''; position: absolute; right: 8px; top: 9px; width: 24px; height: 14px; background: repeating-linear-gradient(#f0451e 0 3px, transparent 3px 6px); }
+.harbour .well { position: absolute; left: -130px; width: 260px; bottom: 0; overflow: hidden; }
+.harbour .hoist { position: absolute; left: 130px; top: 0; width: 0; will-change: transform; }
+.harbour .swing { position: absolute; left: 0; top: 0; width: 0; transform-origin: 0 -120px; will-change: transform; }
+.harbour .cable { position: absolute; bottom: 0; width: 3px; height: 600px; background: #101b3a; }
+.harbour .spreader { position: absolute; top: 0; left: -34px; width: 68px; height: 11px; background: #f0451e; border: 3px solid #101b3a; border-radius: 3px; }
+
+.box { position: absolute; border-radius: 3px; border: 3px solid #101b3a; background-image: repeating-linear-gradient(90deg, rgb(16 27 58 / 0.18) 0 3px, transparent 3px 11px); display: flex; align-items: center; justify-content: center; padding: 0 4px; }
+.box span { font-stretch: 76%; font-weight: 800; font-size: 15px; line-height: 1; white-space: nowrap; padding: 3px 5px; border-radius: 2px; }
+.box.drop { animation: box-drop 300ms cubic-bezier(0.3, 0, 0.6, 1.3); }
+@keyframes box-drop { from { transform: translateY(-46px); opacity: 0; } }
+
+.harbour .quay { position: absolute; left: 0; bottom: 0; z-index: 5; background: #e6ecf5 repeating-linear-gradient(90deg, transparent 0 34px, #c3cde0 34px 36px); border-top: 8px solid #101b3a; border-right: 4px solid #101b3a; }
+
+.harbour .ship { position: absolute; z-index: 2; text-align: left; border-radius: 6px; }
+.harbour .ship:focus-visible { outline-color: #101b3a; }
+.harbour .bob { position: absolute; inset: 0; animation: bob 5s ease-in-out infinite alternate; }
+@keyframes bob { from { transform: translateY(-1.5px) rotate(-0.25deg); } to { transform: translateY(2px) rotate(0.25deg); } }
+.harbour .dip { position: absolute; inset: 0; }
+.harbour .dip.hit { animation: dip 900ms cubic-bezier(0.3, 0.7, 0.3, 1); }
+@keyframes dip { 20% { transform: translateY(11px) rotate(0.8deg); } 50% { transform: translateY(-4px) rotate(-0.5deg); } 75% { transform: translateY(2px); } }
+
+.harbour .deck { position: absolute; top: 0; display: grid; }
+.harbour .brick { border: 2px solid #101b3a; border-radius: 2px; background-image: repeating-linear-gradient(90deg, rgb(16 27 58 / 0.18) 0 2px, transparent 2px 8px); animation: pop 420ms cubic-bezier(0.3, 1.6, 0.5, 1) backwards; }
+@keyframes pop { from { transform: translateY(-14px) scale(0.7); opacity: 0; } }
+.harbour .brick.other { background-color: #b98a5e; }
+.harbour .brick.held { background: repeating-linear-gradient(135deg, #f0451e 0 4px, #fff 4px 8px); animation: held 900ms steps(2, jump-none) infinite; }
+@keyframes held { from { opacity: 1; } to { opacity: 0.45; } }
+.harbour .brick.fresh { position: relative; z-index: 1; outline: 4px solid #fff; box-shadow: 0 0 0 7px #101b3a; animation: fresh 650ms ease-in-out 3 alternate; }
+@keyframes fresh { to { transform: scale(1.18); } }
+
+.harbour .loadline { position: absolute; z-index: 1; border-top: 3px dashed #c42f0c; }
+.harbour .bridge { position: absolute; background: #fff; border: 3px solid #101b3a; border-radius: 4px 4px 0 0; display: flex; flex-direction: column; justify-content: space-evenly; padding: 0 8px; }
+.harbour .bridge i { display: block; height: 22%; max-height: 10px; background: repeating-linear-gradient(90deg, #1647c4 0 7px, transparent 7px 10px); }
+.harbour .funnel { position: absolute; background: #f0451e; border: 3px solid #101b3a; border-top-width: 8px; border-bottom: 0; }
+.harbour .hull { position: absolute; left: 0; width: 100%; overflow: visible; }
+.harbour .plate { position: absolute; left: 4px; right: 2px; text-align: center; pointer-events: none; line-height: 1.15; }
+.harbour .plate strong { display: block; font-stretch: 72%; font-weight: 800; font-size: clamp(19px, 2.4vw, 34px); line-height: 1.05; white-space: nowrap; }
+.harbour .plate span { display: block; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 8px 0 14%; text-align: center; }
+.harbour .ship.selected .plate span { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 3px; }
+.harbour .ship.dark .bob { animation: none; transform: rotate(-5deg) translateY(8px); }
+.harbour .ship.dark .dip { animation: shake 500ms ease-in-out; }
+@keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+.harbour .broken { position: absolute; left: 38%; top: 26%; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: #c42f0c; color: #fff; border: 3px solid #101b3a; }
+.harbour .arrived { position: absolute; right: 24%; top: -10px; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: #0b7a4e; color: #fff; border: 3px solid #fff; animation: tick-in 420ms cubic-bezier(0.3, 1.8, 0.5, 1); }
+@keyframes tick-in { from { transform: scale(0); } }
+.harbour .splash { position: absolute; left: 0; right: 0; pointer-events: none; }
+.harbour .splash i { position: absolute; width: 12px; height: 12px; border-radius: 50%; background: #fff; opacity: 0; animation: splash 700ms ease-out; }
+.harbour .splash i:nth-child(1) { left: 6%; --dx: -26px; --dy: -34px; }
+.harbour .splash i:nth-child(2) { left: 24%; --dx: -10px; --dy: -52px; animation-delay: 60ms; }
+.harbour .splash i:nth-child(3) { right: 18%; --dx: 14px; --dy: -46px; animation-delay: 30ms; }
+.harbour .splash i:nth-child(4) { right: 2%; --dx: 26px; --dy: -28px; }
+@keyframes splash { from { opacity: 1; } to { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.5); } }
+
+.harbour .flag { position: absolute; left: 0; width: 0; z-index: 7; pointer-events: none; transition: transform 520ms cubic-bezier(0.3, 1.4, 0.5, 1); }
+.harbour .flag i { position: absolute; right: 0; top: 0; width: 3px; background: #101b3a; }
+.harbour .flag b { position: absolute; right: 0; top: 0; background: #c42f0c; color: #fff; font-stretch: 72%; font-size: 14px; line-height: 1; font-weight: 800; padding: 6px 8px 6px 15px; white-space: nowrap; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 8px 50%); }
+
+.harbour .ghost { position: absolute; z-index: 2; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; border: 4px dashed #101b3a; border-radius: 6px 6px 40% 24px / 6px 6px 50% 24px; background: rgb(255 255 255 / 0.45); font-stretch: 72%; font-weight: 800; font-size: 26px; line-height: 1.05; text-align: center; padding: 0 12px; }
+.harbour .ghost:hover { background: #fff; }
+
+.harbour-wrap .more { position: absolute; top: 48px; z-index: 8; display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; border-radius: 6px; background: #101b3a; color: #fff; font-weight: 800; font-size: 14px; }
+
+.harbour .water { position: absolute; left: 0; right: 0; bottom: 0; background: #0d318f; }
+.harbour .front { z-index: 4; background: #1647c4; pointer-events: none; }
+.harbour .wave { position: absolute; left: 0; top: -9px; height: 10px; width: calc(100% + 80px); background-repeat: repeat-x; background-size: 40px 10px; animation: drift 3.2s linear infinite; }
+.harbour .back .wave { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 10V5q10-9 20 0t20 0v5z' fill='%230d318f'/%3E%3C/svg%3E"); animation-duration: 5s; animation-direction: reverse; }
+.harbour .front .wave { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='10'%3E%3Cpath d='M0 10V5q10-9 20 0t20 0v5z' fill='%231647c4'/%3E%3C/svg%3E"); }
+@keyframes drift { to { transform: translateX(-40px); } }
+.harbour .paused, .harbour .paused * { animation-play-state: paused !important; }
+
+/* One plain sentence about what the crane is doing, the same height always so nothing jumps. */
+.caption { flex: none; display: flex; align-items: center; gap: 10px; height: 60px; margin: 0; padding: 0 16px; background: #101b3a; color: #fff; font-stretch: 76%; font-weight: 800; font-size: clamp(18px, 2.2vw, 27px); line-height: 1.1; }
+.caption span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; animation: rise 280ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.caption.busy { background: #c42f0c; }
+.caption.good { background: #0b7a4e; }
+.caption.bad { background: #c42f0c; }
+@media (max-width: 700px) {
+  .harbour .plate { left: 2px; right: 0; }
+  .harbour .plate span { font-size: 12px; padding: 0 2px 0 10px; }
+  .harbour .bridge { padding: 0 3px; }
+}

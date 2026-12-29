@@ -10,7 +10,7 @@ import { pipeline, Transform } from 'node:stream';
 import { prisma } from '@ucss/database';
 import { AllocationService } from './allocation.service.js';
 import { AccountsService } from './accounts.service.js';
-import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.js';
+import { GoogleDriveService, isDriveFullError, isTokenRevokedError } from './google-drive.service.js';
 import { AppError, NotFoundError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 
@@ -27,7 +27,60 @@ export interface StoreFileInput {
   reservation?: { fileId: string; uploadOperationId: string };
 }
 
+/** Uploads this process is working on right now. The repair job must not take them for abandoned ones. */
+const working = new Map<string, { holds: number; stop: boolean }>();
+export const uploadsInProgress = () => [...working.keys()];
+
 export class UploadService {
+  /**
+   * Marks a reservation as alive while its bytes travel. Call the returned function when the work ends.
+   * The timestamp is for a second server sharing the database, which cannot see this process's list.
+   */
+  static hold(fileId: unknown): () => void {
+    if (typeof fileId !== 'string' || !/^[0-9a-f-]{36}$/i.test(fileId)) return () => {};
+    const entry = working.get(fileId) ?? { holds: 0, stop: false };
+    entry.holds++;
+    working.set(fileId, entry);
+    const touch = () => void prisma.$executeRaw`UPDATE files SET updated_at = NOW() WHERE id = ${fileId}::uuid AND upload_status IN ('PENDING'::"UploadStatus", 'UPLOADING'::"UploadStatus");`.catch(() => undefined);
+    touch();
+    const beat = setInterval(touch, 60_000);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      clearInterval(beat);
+      if (--entry.holds === 0) working.delete(fileId);
+    };
+  }
+
+  /** The person pressed Stop. `saved` is true when it came too late and the file is already stored. */
+  static async stop(userId: string, fileId: string): Promise<{ saved: boolean }> {
+    const [row] = await prisma.$queryRaw<Array<{ status: string }>>`
+      SELECT upload_status::text AS status FROM files WHERE id = ${fileId}::uuid AND user_id = ${userId}::uuid AND is_deleted = false LIMIT 1;
+    `;
+    if (!row) return { saved: false };
+    if (row.status === 'COMPLETED') return { saved: true };
+    const entry = working.get(fileId);
+    if (entry) entry.stop = true; // noticed before the file counts as saved
+    await this.cancelReservation(userId, fileId, 'Stopped by you');
+    return { saved: false };
+  }
+
+  /** Gives back the space held for an upload that will not arrive. Does nothing once the file is being stored. */
+  static async cancelReservation(userId: string, fileId: unknown, reason: string): Promise<void> {
+    if (typeof fileId !== 'string') return;
+    const [row] = await prisma.$queryRaw<Array<{ op: string; drive: string; size: string }>>`
+      SELECT uo.id AS op, f.drive_account_id AS drive, f.size_bytes::text AS size
+      FROM files f JOIN upload_operations uo ON uo.file_id = f.id
+      WHERE f.id = ${fileId}::uuid AND f.user_id = ${userId}::uuid AND f.upload_status = 'PENDING'::"UploadStatus"
+      LIMIT 1;
+    `;
+    if (!row) return;
+    await AllocationService.releaseReservation({
+      fileId, uploadOperationId: row.op, driveAccountId: row.drive, reservedBytesToRelease: BigInt(row.size), errorMessage: reason, errorCode: 'UPLOAD_CUT_OFF',
+    });
+  }
+
   /** Uploads a local file to the best Drive account and returns the new file id. */
   static async storeFromDisk(input: StoreFileInput): Promise<string> {
     const { userId, sizeBytes } = input;
@@ -66,24 +119,25 @@ export class UploadService {
       ({ fileId, uploadOperationId, driveAccountId } = alloc);
     }
 
+    const release = this.hold(fileId);
+    const stopped = () => {
+      if (working.get(fileId)?.stop) throw new AppError(409, 'STOPPED', 'You stopped this upload. Nothing was saved.');
+    };
+
+    // Outside the try: an upload that loses the claim must not release the winner's reservation.
+    await AllocationService.markUploading(fileId, uploadOperationId).catch((error) => { release(); throw error; });
+
     let driveFileId: string | undefined;
     let refreshToken: string | undefined;
-    let heartbeat: NodeJS.Timeout | undefined;
     try {
+      // A reservation sized by the client must cover what was actually sent.
+      if (sizeBytes > reserved) throw new AppError(413, 'SIZE_EXCEEDS_RESERVATION', 'Uploaded file is larger than the size reserved for it');
+
       const [account] = await prisma.$queryRaw<Array<{ encrypted_refresh_token: string }>>`
         SELECT encrypted_refresh_token FROM drive_accounts WHERE id = ${driveAccountId}::uuid LIMIT 1;
       `;
       if (!account) throw new NotFoundError('Target drive account');
       refreshToken = account.encrypted_refresh_token;
-
-      // A reservation sized by the client must cover what was actually sent.
-      if (sizeBytes > reserved) throw new AppError(413, 'SIZE_EXCEEDS_RESERVATION', 'Uploaded file is larger than the size reserved for it');
-
-      await AllocationService.markUploading(fileId, uploadOperationId);
-      // Keep updated_at fresh so the reconciler does not abort a long but healthy upload.
-      heartbeat = setInterval(() => {
-        prisma.$executeRaw`UPDATE files SET updated_at = NOW() WHERE id = ${fileId}::uuid AND upload_status = 'UPLOADING'::"UploadStatus";`.catch(() => undefined);
-      }, 5 * 60_000);
 
       // Fresh stream + hash per attempt so a retried upload still yields a correct checksum.
       let hash = crypto.createHash('sha256');
@@ -99,6 +153,7 @@ export class UploadService {
         return pipeline(fs.createReadStream(input.filePath), hasher, () => undefined);
       };
 
+      stopped();
       const startedAt = Date.now();
       ({ driveFileId } = await GoogleDriveService.uploadFile({
         encryptedRefreshToken: refreshToken,
@@ -107,6 +162,7 @@ export class UploadService {
         body,
       }));
 
+      stopped();
       await AllocationService.commitUploadSuccess({
         fileId,
         uploadOperationId,
@@ -122,6 +178,8 @@ export class UploadService {
     } catch (error) {
       if (driveFileId && refreshToken) await GoogleDriveService.deleteFile(refreshToken, driveFileId);
       if (isTokenRevokedError(error)) await AccountsService.markTokenExpired(userId, driveAccountId);
+      // Our number was out of date; the fresh one makes the next try pick another drive.
+      if (isDriveFullError(error)) await AccountsService.syncAccount(userId, driveAccountId).catch(() => undefined);
       try {
         await AllocationService.releaseReservation({
           fileId,
@@ -135,7 +193,7 @@ export class UploadService {
       }
       throw error;
     } finally {
-      clearInterval(heartbeat);
+      release();
     }
   }
 }

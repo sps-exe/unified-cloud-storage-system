@@ -14,7 +14,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { z } from 'zod';
 import fs from 'node:fs';
-import { requireAuth, validateBody, validateQuery } from '../middleware/index.js';
+import { requireAuth, signFileToken, validateBody, validateQuery } from '../middleware/index.js';
 import { AllocationService } from '../services/allocation.service.js';
 import { AccountsService } from '../services/accounts.service.js';
 import { FilesService } from '../services/files.service.js';
@@ -23,22 +23,32 @@ import { GoogleDriveService, isTokenRevokedError } from '../services/google-driv
 import { AppError, ValidationError, NotFoundError } from '../lib/errors.js';
 import { env } from '../lib/env.js';
 import { uploadTmpDir } from '../lib/tmp.js';
-import { contentDisposition, parseRange, pipeToResponse } from '../lib/http.js';
+import { isSampleEmail, SAMPLE_MAX_UPLOAD_BYTES } from '../lib/sample-drive.js';
+import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
 
 export const filesRouter = Router();
 
 // ─── Multer Configuration ───────────────────────────────────────────────────
 // Spooled to disk (not RAM) so large files don't balloon the Node heap.
-const upload = multer({
-  storage: multer.diskStorage({ destination: (_req, _file, cb) => cb(null, uploadTmpDir()) }),
-  limits: { fileSize: env.MAX_UPLOAD_BYTES },
+const storage = multer.diskStorage({
+  destination: (req, _file, cb) => {
+    // The ids arrive before the file, so the reservation is kept alive for as long as the bytes travel.
+    req.res!.once('close', UploadService.hold(req.body?.fileId));
+    cb(null, uploadTmpDir());
+  },
 });
 
+export const uploadLimit = (req: Request) => (isSampleEmail(req.user!.email) ? Math.min(SAMPLE_MAX_UPLOAD_BYTES, env.MAX_UPLOAD_BYTES) : env.MAX_UPLOAD_BYTES);
+const tooLarge = (req: Request) =>
+  new AppError(413, 'FILE_TOO_LARGE', `This file is bigger than the ${Math.floor(uploadLimit(req) / 1024 ** 2)} MB limit ${isSampleEmail(req.user!.email) ? 'of sample mode' : 'of this server'}.`);
+
 function handleMultipart(req: Request, res: Response, next: NextFunction) {
-  upload.single('file')(req, res, (err) => {
+  multer({ storage, limits: { fileSize: uploadLimit(req) } }).single('file')(req, res, async (err) => {
     if (err) {
+      // The reservation ids are sent before the file, so a cut-off upload can give its space back right away.
+      await UploadService.cancelReservation(req.user!.id, req.body?.fileId, 'Upload was cut off').catch(() => undefined);
       if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-        return next(new AppError(413, 'FILE_TOO_LARGE', `File exceeds the ${Math.floor(env.MAX_UPLOAD_BYTES / 1024 ** 2)} MB upload limit of this server`));
+        return next(tooLarge(req));
       }
       return next(new AppError(400, 'MULTIPART_ERROR', err.message));
     }
@@ -48,14 +58,19 @@ function handleMultipart(req: Request, res: Response, next: NextFunction) {
 
 // ─── Validation Schemas ─────────────────────────────────────────────────────
 
+// 1000 is what the database holds; a long folder path easily passes 255. Postgres cannot store a zero byte.
+// Other control characters are dropped: they are invisible, and one of them makes the folder listing unreadable.
+export const nameSchema = z.string().transform((s) => s.replace(/[\x01-\x1f\x7f]/g, '')).pipe(z.string().max(1000, 'This name is too long (1000 characters at most)').refine((s) => !s.includes('\0'), 'This name has a character that cannot be saved')
+  .refine((s) => !/^\.{1,2}$/.test(s.trim()), 'This name means “this folder” to a computer. Choose another one'));
+
 const initiateUploadSchema = z.object({
-  originalFilename: z.string().min(1, 'Original filename is required').max(255),
-  displayFilename: z.string().max(255).optional(),
+  originalFilename: nameSchema.pipe(z.string().min(1, 'Original filename is required')),
+  displayFilename: nameSchema.optional(),
   fileSizeBytes: z.union([z.string(), z.number()]).transform((val, ctx) => {
     try {
       const b = BigInt(val);
-      if (b <= BigInt(0)) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'File size must be greater than 0' });
+      if (b < BigInt(0)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'File size cannot be negative' });
         return z.NEVER;
       }
       return b;
@@ -64,22 +79,22 @@ const initiateUploadSchema = z.object({
       return z.NEVER;
     }
   }),
-  mimeType: z.string().optional(),
+  mimeType: nameSchema.optional(),
   driveAccountId: z.string().uuid().optional(),
 });
 
 const listFilesQuerySchema = z.object({
   page: z.coerce.number().int().min(1).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
-  search: z.string().optional(),
-  mimeType: z.string().optional(),
+  search: nameSchema.optional(),
+  mimeType: nameSchema.optional(),
   driveAccountId: z.string().uuid().optional(),
   sortBy: z.enum(['name', 'size', 'createdAt', 'updatedAt']).optional().default('createdAt'),
   sortOrder: z.enum(['asc', 'desc', 'ASC', 'DESC']).optional().default('desc'),
 });
 
 const renameFileSchema = z.object({
-  displayFilename: z.string().min(1, 'Display filename cannot be empty').max(255),
+  displayFilename: nameSchema.pipe(z.string().min(1, 'Display filename cannot be empty')),
 });
 
 // ─── Routes ─────────────────────────────────────────────────────────────────
@@ -97,13 +112,14 @@ async function handleAllocate(req: Request, res: Response, next: NextFunction) {
   try {
     const userId = req.user!.id;
     const { originalFilename, displayFilename, fileSizeBytes, mimeType, driveAccountId } = req.body;
+    if (fileSizeBytes > BigInt(uploadLimit(req))) throw tooLarge(req);
 
     const allocation = await AllocationService.allocateStorage({
       userId,
       originalFilename,
       displayFilename,
       fileSizeBytes,
-      mimeType,
+      mimeType: guessMime(originalFilename, mimeType),
       driveAccountId,
     });
 
@@ -138,7 +154,7 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
 
     const userId = req.user!.id;
     // multer decodes multipart filenames as latin1; recover the UTF-8 name.
-    const originalFilename = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const originalFilename = nameSchema.parse(Buffer.from(file.originalname, 'latin1').toString('utf8'));
     const { fileId, uploadOperationId, displayFilename, driveAccountId } = req.body as Record<string, string | undefined>;
     const uuid = z.string().uuid();
 
@@ -147,8 +163,8 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
       filePath: file.path,
       sizeBytes: BigInt(file.size),
       originalFilename,
-      displayFilename: displayFilename || originalFilename,
-      mimeType: file.mimetype,
+      displayFilename: nameSchema.parse(displayFilename || originalFilename),
+      mimeType: guessMime(originalFilename, file.mimetype),
       ...(fileId && uploadOperationId
         ? { reservation: { fileId: uuid.parse(fileId), uploadOperationId: uuid.parse(uploadOperationId) } }
         : driveAccountId
@@ -158,7 +174,7 @@ filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, r
 
     res.status(201).json({ ok: true, data: await FilesService.getFile(userId, newFileId) });
   } catch (err) {
-    next(err instanceof z.ZodError ? new ValidationError('Invalid id in upload form') : err);
+    next(err instanceof z.ZodError ? new ValidationError(err.issues[0]?.message ?? 'Invalid upload form') : err);
   } finally {
     if (file) fs.rm(file.path, { force: true }, () => undefined);
   }
@@ -247,10 +263,13 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
     });
 
     const isInline = forceInline || req.query.inline === 'true';
+    // The page may be hosted apart from this server; the token in the link is what guards the file.
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.setHeader('Accept-Ranges', 'bytes');
     res.setHeader('Content-Type', file.mimeType || 'application/octet-stream');
     res.setHeader('Content-Disposition', contentDisposition(isInline ? 'inline' : 'attachment', file.displayFilename));
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    lockDownContent(res, file.mimeType);
     if (file.checksumSha256) res.setHeader('ETag', `"${file.checksumSha256}"`);
 
     if (range) {
@@ -266,6 +285,35 @@ async function handleFileStream(req: Request, res: Response, next: NextFunction,
     next(err);
   }
 }
+
+/**
+ * POST /api/files/:id/cancel
+ * Gives back the space of a reservation whose upload will not come. Finished files are untouched.
+ * With ?stop=1 the person pressed Stop, so bytes already received are thrown away too.
+ */
+filesRouter.post('/:id/cancel', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const id = String(req.params.id);
+    if (req.query.stop === '1') return void res.json({ ok: true, data: await UploadService.stop(req.user!.id, id) });
+    await UploadService.cancelReservation(req.user!.id, id, 'Cancelled by the browser');
+    res.json({ ok: true, data: {} });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * POST /api/files/:id/link
+ * Returns a token that can read only this file, for use in media and download URLs.
+ */
+filesRouter.post('/:id/link', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const file = await FilesService.getFile(req.user!.id, String(req.params.id));
+    res.json({ ok: true, data: { token: signFileToken(req.user!, file.id) } });
+  } catch (err) {
+    next(err);
+  }
+});
 
 /**
  * GET /api/files/:id/download

@@ -32,6 +32,7 @@ describe('guessMime', () => {
   it('prefers a declared type, falls back to extension', () => {
     expect(guessMime('a.png', 'image/png')).toBe('image/png');
     expect(guessMime('a.pdf', 'application/octet-stream')).toBe('application/pdf');
+    expect(guessMime('server.log', 'application/octet-stream')).toBe('text/plain');
     expect(guessMime('a.unknown')).toBe('application/octet-stream');
   });
 });
