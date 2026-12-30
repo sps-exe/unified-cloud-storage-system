@@ -1,12 +1,28 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { X } from './icons';
 
+let leaving: number | undefined;
+
 /** Every dialog: a native <dialog>, so the browser keeps focus inside, closes on Esc and returns focus after. */
 export function Sheet({ title, intro, onClose, children, width = 560, tone = 'bg-signal' }: {
   title: string; intro?: React.ReactNode; onClose: () => void; children: React.ReactNode; width?: number; tone?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const close = useRef(onClose);
+  close.current = onClose;
+  // Back (the button, or the swipe on a phone) closes the window instead of leaving the site.
+  useEffect(() => {
+    clearTimeout(leaving);
+    if (!history.state?.sheet) history.pushState({ sheet: true }, '');
+    const back = () => close.current();
+    window.addEventListener('popstate', back);
+    return () => {
+      window.removeEventListener('popstate', back);
+      // Closed by hand: take our history step away again, unless another window has just opened.
+      leaving = window.setTimeout(() => { if (history.state?.sheet) history.back(); });
+    };
+  }, []);
   useEffect(() => {
     const dialog = ref.current!;
     if (!dialog.open) dialog.showModal();
