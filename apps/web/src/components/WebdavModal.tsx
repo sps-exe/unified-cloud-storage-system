@@ -20,7 +20,7 @@ export const WebdavModal: React.FC<WebdavModalProps> = ({ onClose, userEmail, we
   return (
     <Sheet title="Open as a folder on your computer" onClose={onClose} width={640} intro="All your drives show up as one normal folder. Copy a file into it and UCSS finds it a drive, exactly like here.">
       <div className="space-y-5">
-        {isSample && <Problem>A sample has no password, so it cannot be opened as a folder. Create an account to use this.</Problem>}
+        {isSample && <Problem>A sample has no password, so it cannot be opened as a folder. This works with a real account and its password.</Problem>}
         <div>
           <label className="label" htmlFor="dav-url">Address</label>
           <div className="flex gap-2">
