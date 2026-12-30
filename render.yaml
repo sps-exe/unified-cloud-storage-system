@@ -7,7 +7,7 @@ services:
     name: ucss-api
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: free
     region: oregon
     branch: main
     autoDeploy: true
@@ -31,10 +31,6 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
-      - key: GOOGLE_REDIRECT_URI
-        sync: false
-      - key: APP_URL # https://<your-service>.onrender.com — also the Google redirect base
-        sync: false
       - key: TRUST_PROXY
         value: 1
       - key: ALLOW_REGISTRATION
@@ -47,6 +43,6 @@ databases:
   - name: ucss-postgres
     databaseName: ucss_db
     user: ucss_user
-    plan: starter
+    plan: free
     region: oregon
     postgresMajorVersion: 16

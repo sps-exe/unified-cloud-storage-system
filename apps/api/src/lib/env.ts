@@ -33,7 +33,7 @@ const envSchema = z.object({
   GOOGLE_REDIRECT_URI: z.string().default(''),
 
   // Public base URL of this server (OAuth redirects, WebDAV URL shown in the UI)
-  APP_URL: z.string().url().default('http://localhost:4000'),
+  APP_URL: z.string().url().default(process.env.RENDER_EXTERNAL_URL || 'http://localhost:4000'), // Render sets the first one itself
   // Extra browser origin allowed by CORS (e.g. the Vite dev server)
   FRONTEND_URL: z.string().url().default('http://localhost:5173'),
   // Set to the number of reverse proxies in front of the API (Render/Railway/nginx = 1)
