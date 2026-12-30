@@ -1,5 +1,7 @@
 # UCSS: many drives, one place
 
+**Try it live: https://ucss-api-gcou.onrender.com** (press "Try it with pretend drives". It runs on a free host, so the first visit can take a minute to wake.)
+
 UCSS (Unified Cloud Storage System) joins the free space of several Google Drive accounts into one place for your files. You add a file, and UCSS puts it on the drive with the most room. One search box finds it again, whichever account it is on.
 
 ![The UCSS dashboard. Files are containers, drives are ships, and a crane has just put a container on one of them.](docs/ucss.png)
