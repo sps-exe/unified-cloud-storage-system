@@ -60,13 +60,12 @@ li:hover > .wiggle { transform: rotate(-6deg) scale(1.12); }
   html[data-motion='on'] .reveal { animation: reveal both ease-out; animation-timeline: view(); animation-range: entry 0% entry 70%; }
   html[data-motion='on'] .from-right { animation: from-right both ease-out; animation-timeline: view(); animation-range: entry 0% cover 35%; }
   html[data-motion='on'] .from-left { animation: from-left both ease-out; animation-timeline: view(); animation-range: entry 0% cover 35%; }
-  html[data-motion='on'] .drive { animation: drive both linear; animation-timeline: view(); }
   html[data-motion='on'] .harbour .sun { animation: sink both linear; animation-timeline: scroll(root); animation-range: 0 90vh; }
 
   /* A hook on a cable comes down the edge of the screen as the page goes down. */
   @media (min-width: 900px) {
     html[data-motion='on'] .hookline { display: block; position: fixed; z-index: 20; top: 0; right: 14px; width: 3px; height: 0; background: #101b3a; pointer-events: none; animation: lower linear both; animation-timeline: scroll(root); }
-    html[data-motion='on'] .hookline::after { content: ''; position: absolute; bottom: -22px; left: -11px; width: 25px; height: 22px; background: #f0451e; border: 3px solid #101b3a; border-radius: 3px; }
+    html[data-motion='on'] .hookline::after { content: ''; position: absolute; bottom: -22px; left: -11px; width: 25px; height: 22px; background: #f0451e; border: 3px solid #101b3a; border-radius: 3px; box-shadow: 0 0 0 2px #fff; }
   }
 
   /* On a wide screen the four steps stay put and pass by sideways while you scroll. */
@@ -85,9 +84,8 @@ li:hover > .wiggle { transform: rotate(-6deg) scale(1.12); }
 @keyframes reveal { from { opacity: 0; transform: translateY(90px) rotate(2deg); } }
 @keyframes from-right { from { opacity: 0; transform: translateX(38vw); } }
 @keyframes from-left { from { opacity: 0; transform: translateX(-30vw); } }
-@keyframes drive { from { transform: translateX(14vw); } to { transform: translateX(-4vw); } }
 @keyframes sink { to { translate: 0 70px; } }
-@keyframes lower { to { height: calc(100vh - 30px); } }
+@keyframes lower { to { height: calc(100vh - 110px); } }
 @keyframes track { to { transform: translateX(calc(100vw - 100%)); } }
 @keyframes fill { from { transform: scaleX(0); } }
 

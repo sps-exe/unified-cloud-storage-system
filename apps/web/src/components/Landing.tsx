@@ -41,7 +41,7 @@ function useDemo() {
   const state = useRef({ ships, id: 0, busy: false });
   state.current.ships = ships;
 
-  const send = useCallback((n: number) => {
+  const send = useCallback((n: number, tapped = false) => {
     const s = state.current;
     if (s.busy) return;
     const item = SENDS[n]!;
@@ -58,7 +58,7 @@ function useDemo() {
     }
     setLine(`${item.name} is ${formatBytes(item.size)}. ${best.name} has the most room, ${formatBytes(best.usable)}, so it goes there.`);
     const kind = kindOf(item.name);
-    setJob({ id, name: item.name, label: item.label, color: kind.color, driveId: best.id, stage: 'done' });
+    setJob({ id, name: item.name, label: item.label, color: kind.color, driveId: best.id, stage: 'done', tapped });
     setShips(s.ships.map((x) => (x.id === best.id ? { ...x, managed: x.managed + item.size, usable: x.usable - item.size, cargo: [...x.cargo!, { color: kind.color, bytes: item.size }] } : x)));
   }, []);
   // The harbour plays by itself until the visitor picks a file. A pick made while the crane works waits its turn.
@@ -69,15 +69,16 @@ function useDemo() {
     if (busy || (o.next === null && (o.picked || (!moving && o.turn > 0)))) return;
     const t = setTimeout(() => {
       const n = o.next ?? o.turn++ % SENDS.length;
+      const tapped = o.next !== null;
       o.next = null;
-      send(n);
+      send(n, tapped);
     }, o.turn === 0 ? 900 : o.next === null ? 2600 : 100);
     return () => clearTimeout(t);
   }, [busy, ships, moving, send]);
   const pick = (n: number) => {
     own.current.picked = true;
     if (state.current.busy) own.current.next = n;
-    else send(n);
+    else send(n, true);
   };
   return { ships, job, line, pick, settled: () => { state.current.busy = false; setBusy(false); } };
 }
@@ -181,7 +182,7 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
         </div>
       </section>
       <footer className="bg-ink text-white px-4 sm:px-8 py-7 flex flex-wrap items-center justify-between gap-3 text-[15px]">
-        <span className="drive">Unified Cloud Storage System by Shaurya Pratap Singh</span>
+        <span>Unified Cloud Storage System by Shaurya Pratap Singh</span>
         <a className="inline-flex items-center min-h-[44px] underline underline-offset-4 decoration-2 hover:text-signal" href="https://github.com/sps-exe/unified-cloud-storage-system">Source code</a>
       </footer>
     </div>

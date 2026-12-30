@@ -34,6 +34,8 @@ export interface Job {
   text?: string;
   /** The person chose the drive, so the caption must not say UCSS compared them. */
   picked?: boolean;
+  /** The visitor just asked for this one, so the page may scroll to show it. Never true for the self-playing demo. */
+  tapped?: boolean;
   /** Known once the server has chosen. */
   driveId?: string;
   stage: 'moving' | 'done' | 'failed';
@@ -201,7 +203,7 @@ export function Harbour({ ships: incoming, job, onSettled, onPickShip, selectedI
       const onQuay = () => hook.current(g().quayTop);
 
       // On a phone the button that was tapped may have pushed the crane out of view.
-      root.current?.parentElement?.parentElement?.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
+      if (first.tapped) root.current?.parentElement?.parentElement?.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
       scrollTo(0);
       setLoad({ job: first, at: 'quay' });
       await sleep(160);

@@ -48,6 +48,7 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
   const skipped = useRef<UploadItem[]>([]); // queued when Stop was pressed
   const abort = useRef(new AbortController());
   const nextJob = useRef(1);
+  const justAsked = useRef(false); // only the first file of a batch may move the page
   const patch = (p: Partial<UploadState>) => setState((s) => ({ ...s, ...p }));
 
   const sendOne = async (item: UploadItem): Promise<{ story: Story }> => {
@@ -56,7 +57,8 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
     const name = item.passphrase && !plainName.endsWith('.enc') ? `${plainName}.enc` : plainName;
     patch({ name, fraction: 0, driveName: undefined });
     const kind = kindOf(name, item.file.type || undefined);
-    let current: Job = { id, name: name.split('/').pop()!, label: kind.label.replace(' file', ''), color: kind.color, text: kind.text, picked: Boolean(item.driveId), stage: 'moving' };
+    let current: Job = { id, name: name.split('/').pop()!, label: kind.label.replace(' file', ''), color: kind.color, text: kind.text, picked: Boolean(item.driveId), stage: 'moving', tapped: justAsked.current };
+    justAsked.current = false;
     setJob(current);
     const update = (p: Partial<Job>) => { current = { ...current, ...p }; setJob(current); };
 
@@ -145,6 +147,7 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
       return;
     }
     running.current = true;
+    justAsked.current = true;
     abort.current = new AbortController();
     setState({ ...IDLE, running: true, total: items.length });
     const failures: Failure[] = [];
