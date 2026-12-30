@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Search, Upload, Download, Edit2, Trash2, Eye, ChevronLeft, ChevronRight, Copy, Check, X } from './icons';
+import { Search, Upload, Download, Edit2, Trash2, Eye, ChevronLeft, ChevronRight, Copy, Check, X, Link2, Folder } from './icons';
 import { api, copyText, formatBytes } from '../lib/api';
 import { hullColor, kindOf } from '../lib/kinds';
 import { useToast } from './Toast';
@@ -27,6 +27,8 @@ interface FileManagerProps {
   onRefresh: () => void;
   tell: (story: Story) => void;
   isLoading: boolean;
+  allNames: string[];
+  onDeleted: (filename: string) => void;
 }
 
 const KINDS = [
@@ -48,7 +50,7 @@ const EmptyPallet = () => (
 
 export const FileManager: React.FC<FileManagerProps> = ({
   files, meta, accounts, search, onSearchChange, selectedAccount, onAccountChange, selectedMime, onMimeChange,
-  sortBy, sortOrder, onSortChange, page, onPageChange, onOpenUpload, onRefresh, tell, isLoading,
+  sortBy, sortOrder, onSortChange, page, onPageChange, onOpenUpload, onRefresh, tell, isLoading, allNames, onDeleted,
 }) => {
   const toast = useToast();
   const [typed, setTyped] = useState(search);
@@ -59,6 +61,15 @@ export const FileManager: React.FC<FileManagerProps> = ({
   const [preview, setPreview] = useState<FileDto | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sharing, setSharing] = useState<{ file: FileDto; url: string; until: string } | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [deletingMany, setDeletingMany] = useState(false);
+  const chosen = files.filter((f) => picked.includes(f.id)); // only what is on screen can be acted on
+
+  // Folder uploads are saved as “photos/sub/a.jpg”; the parts before a slash become buttons.
+  // shortcut: built from the newest 100 names and opened with the name search; give folders their own query if lists grow past that.
+  const inside = search.endsWith('/') ? search : '';
+  const folders = [...new Set(allNames.filter((n) => n.startsWith(inside) && n.slice(inside.length).includes('/')).map((n) => inside + n.slice(inside.length).split('/')[0] + '/'))].sort();
 
   const change = useRef(onSearchChange); // a running upload re-renders often and must not restart the wait below
   change.current = onSearchChange;
@@ -82,6 +93,44 @@ export const FileManager: React.FC<FileManagerProps> = ({
     api.download(file.id)
       .then(() => toast.info(`Fetching ${file.displayFilename} from ${file.driveAccountEmail}`))
       .catch((err) => { toast.error(`Download failed. ${err.message}`); onRefresh(); });
+  };
+  const share = (file: FileDto) => {
+    api.shareUrl(file.id)
+      .then(({ url, expiresAt }) => setSharing({ file, url, until: new Date(expiresAt).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) }))
+      .catch((err) => toast.error(`No link was made. ${err.message}`));
+  };
+  const stopSharing = (file: FileDto) => {
+    api.request(`/api/files/${file.id}/share`, { method: 'DELETE' })
+      .then(() => { setSharing(null); toast.success(`Every link to ${file.displayFilename} is switched off.`); })
+      .catch((err) => toast.error(err.message));
+  };
+  const downloadMany = async () => {
+    toast.info(`Fetching ${chosen.length} files. If the browser asks, allow several downloads.`);
+    for (const file of chosen) {
+      await api.download(file.id).catch((err) => toast.error(`${file.displayFilename} did not download. ${err.message}`));
+      await new Promise((done) => setTimeout(done, 600)); // browsers drop downloads fired all at once
+    }
+    setPicked([]);
+  };
+  const removeMany = () => {
+    void attempt(async () => {
+      let done = 0;
+      const stuck: string[] = [];
+      for (const file of chosen) {
+        try {
+          await api.request(`/api/files/${file.id}`, { method: 'DELETE' });
+          onDeleted(file.displayFilename);
+          done += 1;
+        } catch {
+          stuck.push(file.displayFilename);
+        }
+      }
+      setPicked([]);
+      setDeletingMany(false);
+      tell(stuck.length === 0
+        ? { tone: 'good', what: `${done} ${done === 1 ? 'file is' : 'files are'} deleted.`, why: 'UCSS skips the Google bin, so the space is free at once.', without: 'You would open each account and delete them there.' }
+        : { tone: 'bad', what: `${done} deleted. ${stuck.length} stayed: ${stuck.join(', ')}.`, why: 'Its drive did not delete it, so it is still in your list.', without: 'You would not know which copies were still using space.' });
+    });
   };
   const attempt = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -107,12 +156,13 @@ export const FileManager: React.FC<FileManagerProps> = ({
       tell({ tone: 'good', what: `${file.displayFilename} is now called ${name}.`, why: 'Only the name changed. The file did not move and nothing was uploaded again.', without: 'You would first have to find out which Google account holds it.' });
     });
   };
-  const remove = () => {
+  const remove = (force = false) => {
     const file = deleting;
     if (!file) return;
     void attempt(async () => {
-      const { data } = await api.request<{ message: string }>(`/api/files/${file.id}`, { method: 'DELETE' });
+      const { data } = await api.request<{ message: string }>(`/api/files/${file.id}${force ? '?force=1' : ''}`, { method: 'DELETE' });
       setDeleting(null);
+      onDeleted(file.displayFilename);
       const clean = data.message === 'File deleted successfully';
       tell(clean
         ? { tone: 'good', what: `${file.displayFilename} is deleted. ${formatBytes(file.sizeBytes)} is free again on ${file.driveAccountEmail}.`, why: 'UCSS skips the Google bin, because files in the bin still use up space.', without: 'You would delete it, then wonder why the drive is still full.' }
@@ -154,6 +204,25 @@ export const FileManager: React.FC<FileManagerProps> = ({
           </select>
         </div>}
 
+        {(folders.length > 0 || inside) && (
+          <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Folders">
+            {inside && <button className="h-11 px-4 rounded-md font-bold text-[15px] bg-ink text-white inline-flex items-center gap-2" onClick={() => onSearchChange(inside.slice(0, inside.slice(0, -1).lastIndexOf('/') + 1))}><ChevronLeft className="h-5 w-5" />Out of {inside}</button>}
+            {folders.map((path) => (
+              <button key={path} className="h-11 px-4 rounded-md font-bold text-[15px] bg-signal hover:brightness-105 inline-flex items-center gap-2 [overflow-wrap:anywhere]" onClick={() => onSearchChange(path)}><Folder className="h-5 w-5 shrink-0" />{path.slice(inside.length, -1)}</button>
+            ))}
+          </div>
+        )}
+
+        {chosen.length > 0 && (
+          <div className="sticky top-2 z-10 mt-4 bg-ink text-white rounded-lg px-4 py-2 flex flex-wrap items-center gap-2">
+            <p className="font-bold mr-auto">{chosen.length} selected</p>
+            <button className="btn btn-plain" onClick={() => setPicked(files.map((f) => f.id))}>Select all here</button>
+            <button className="btn btn-plain" onClick={() => void downloadMany()}><Download className="h-5 w-5" />Download</button>
+            <button className="btn btn-main" onClick={() => { setError(null); setDeletingMany(true); }}><Trash2 className="h-5 w-5" />Delete</button>
+            <button className="btn btn-plain" onClick={() => setPicked([])} aria-label="Select none"><X className="h-5 w-5" /></button>
+          </div>
+        )}
+
         {files.length === 0 ? (
           <div className="mt-5 bg-white rounded-lg px-6 py-14 text-center">
             {isLoading ? <p className="display text-3xl">Looking on every drive</p> : filtered ? (
@@ -177,7 +246,11 @@ export const FileManager: React.FC<FileManagerProps> = ({
               const index = driveIndex(file.driveAccountId);
               return (
                 <li key={file.id} className="grid grid-cols-[auto_1fr] lg:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 sm:gap-x-4 px-3 sm:px-4 py-2.5">
+                  <label className="relative cursor-pointer" title="Select">
+                  <input type="checkbox" className="absolute -top-1 -left-1 z-[1] h-5 w-5 accent-[#101b3a] cursor-pointer" checked={picked.includes(file.id)} aria-label={`Select ${file.displayFilename}`}
+                    onChange={(e) => setPicked(e.target.checked ? [...picked, file.id] : picked.filter((id) => id !== file.id))} />
                   <span className="h-11 w-14 grid place-items-center border-2 border-ink rounded-sm" title={kind.label} style={{ color: kind.text, backgroundColor: kind.color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 2px,transparent 2px 9px)' }}><kind.Icon className="h-5 w-5" /></span>
+                  </label>
                   <div className="min-w-0">
                     <button onClick={() => setPreview(file)} className="block max-w-full text-left font-bold text-[16px] hover:underline underline-offset-4 decoration-2 py-1.5 line-clamp-2 sm:line-clamp-1 [overflow-wrap:anywhere]" title={file.displayFilename}>{file.displayFilename}</button>
                     <p className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-sm text-ink-soft">
@@ -195,6 +268,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
                   <div className="col-start-2 lg:col-start-3 flex -ml-3 lg:ml-0">
                     <button className="icon-btn" onClick={() => setPreview(file)} aria-label={`Look at ${file.displayFilename}`} title="Look at it"><Eye className="h-5 w-5" /></button>
                     <button className="icon-btn" onClick={() => download(file)} aria-label={`Download ${file.displayFilename}`} title="Download"><Download className="h-5 w-5" /></button>
+                    <button className="icon-btn" onClick={() => share(file)} aria-label={`Share ${file.displayFilename}`} title="Share by link"><Link2 className="h-5 w-5" /></button>
                     <button className="icon-btn" onClick={() => { setError(null); setRenaming(file); setNewName(file.displayFilename); }} aria-label={`Rename ${file.displayFilename}`} title="Rename"><Edit2 className="h-5 w-5" /></button>
                     <button className="icon-btn hover:!bg-crane-pale" onClick={() => { setError(null); setDeleting(file); }} aria-label={`Delete ${file.displayFilename}`} title="Delete"><Trash2 className="h-5 w-5" /></button>
                   </div>
@@ -233,9 +307,32 @@ export const FileManager: React.FC<FileManagerProps> = ({
         <Sheet title="Delete this file?" onClose={() => setDeleting(null)} width={480} tone="bg-crane-pale">
           <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]"><strong>{deleting.displayFilename}</strong> is removed from {deleting.driveAccountEmail} for good. It does not go to a bin, and nobody can bring it back.</p>
           {error && <div className="mt-3"><Problem>{error}</Problem></div>}
+          {error && <button className="mt-2 font-bold underline underline-offset-4 min-h-[44px]" onClick={() => remove(true)} disabled={busy}>Remove it from the list anyway (the copy stays on the drive)</button>}
           <div className="mt-5 flex flex-wrap justify-end gap-3">
             <button className="btn btn-plain" onClick={() => setDeleting(null)}>Keep it</button>
-            <button className="btn btn-main" onClick={remove} disabled={busy}><Trash2 className="h-5 w-5" />{busy ? 'Deleting' : 'Delete for good'}</button>
+            <button className="btn btn-main" onClick={() => remove()} disabled={busy}><Trash2 className="h-5 w-5" />{busy ? 'Deleting' : 'Delete for good'}</button>
+          </div>
+        </Sheet>
+      )}
+      {sharing && (
+        <Sheet title="Share by link" onClose={() => setSharing(null)} width={520}>
+          <p className="text-[15px] leading-relaxed [overflow-wrap:anywhere]">Anyone with this link can download <strong>{sharing.file.displayFilename}</strong>. No account needed. It works until {sharing.until}.</p>
+          {sharing.file.displayFilename.endsWith('.enc') && <div className="mt-3"><Problem>This file is locked. They get the locked copy and cannot open it.</Problem></div>}
+          <label className="label mt-4" htmlFor="share-url">Link</label>
+          <input id="share-url" className="field" readOnly value={sharing.url} onFocus={(e) => e.target.select()} />
+          <div className="mt-5 flex flex-wrap justify-end gap-3">
+            <button className="btn btn-plain" onClick={() => stopSharing(sharing.file)}>Stop sharing</button>
+            <button className="btn btn-main" data-autofocus onClick={() => void copyText(sharing.url).then((ok) => (ok ? toast.success('Link copied.') : toast.error('The browser did not allow copying. Select the link and copy it.')))}><Copy className="h-5 w-5" />Copy link</button>
+          </div>
+        </Sheet>
+      )}
+      {deletingMany && (
+        <Sheet title={`Delete ${chosen.length} ${chosen.length === 1 ? 'file' : 'files'}?`} onClose={() => setDeletingMany(false)} width={480} tone="bg-crane-pale">
+          <ul className="text-[15px] font-semibold max-h-48 overflow-y-auto [overflow-wrap:anywhere]">{chosen.map((f) => <li key={f.id}>{f.displayFilename}</li>)}</ul>
+          <p className="mt-3 text-[15px]">They are removed from their drives for good. Nobody can bring them back.</p>
+          <div className="mt-5 flex flex-wrap justify-end gap-3">
+            <button className="btn btn-plain" onClick={() => setDeletingMany(false)}>Keep them</button>
+            <button className="btn btn-main" onClick={removeMany} disabled={busy}><Trash2 className="h-5 w-5" />{busy ? 'Deleting' : 'Delete for good'}</button>
           </div>
         </Sheet>
       )}

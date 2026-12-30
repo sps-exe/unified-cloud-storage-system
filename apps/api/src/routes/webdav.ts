@@ -419,7 +419,7 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
       mimeType: guessMime(filename, req.headers['content-type']),
     });
 
-    if (previous) await FilesService.softDeleteFile(userId, previous.id);
+    if (previous) await FilesService.softDeleteFile(userId, previous.id, true);
     res.status(previous ? 204 : 201).end();
   } catch (error) {
     logger.error({ error }, 'WebDAV PUT upload failed');
@@ -492,7 +492,7 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
       return;
     }
     await FilesService.renameFile(userId, file.id, destFilename);
-    if (clobbered) await FilesService.softDeleteFile(userId, clobbered.id);
+    if (clobbered) await FilesService.softDeleteFile(userId, clobbered.id, true);
     if (destFilename !== sourceFilename) await setAsideOlder(userId, sourceFilename);
     res.status(clobbered ? 204 : 201).end();
   } catch (error) {

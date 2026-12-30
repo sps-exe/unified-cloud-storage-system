@@ -17,6 +17,8 @@ interface JwtPayload {
   email: string;
   /** Present on file link tokens only: the one file this token can read. */
   file?: string;
+  /** Present on share links only: when the link was made, so "stop sharing" can cancel it. */
+  shared?: string;
   iat: number;
   exp: number;
 }
@@ -31,6 +33,17 @@ export function verifyAccessToken(token: string): { id: string; email: string } 
 /** Token for <video>/<img>/download links: reads one file and outlives the 15 min login token, so long videos keep seeking. */
 export function signFileToken(user: { id: string; email: string }, fileId: string): string {
   return jwt.sign({ sub: user.id, email: user.email, file: fileId }, env.JWT_ACCESS_SECRET, { expiresIn: '6h' });
+}
+
+/** A link anyone can use to download one file. */
+export function signShareToken(user: { id: string; email: string }, fileId: string, madeAt: Date, seconds: number): string {
+  return jwt.sign({ sub: user.id, email: user.email, file: fileId, shared: madeAt.toISOString() }, env.JWT_ACCESS_SECRET, { expiresIn: seconds });
+}
+
+export function verifyShareToken(token: string) {
+  const { sub, email, file, shared } = jwt.verify(token, env.JWT_ACCESS_SECRET) as JwtPayload;
+  if (!file || !shared) throw new UnauthorizedError('This link is not valid');
+  return { user: { id: sub, email }, fileId: file, madeAt: new Date(shared) };
 }
 
 // Extend Express Request to carry the authenticated user
@@ -56,7 +69,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
       req.user = verifyAccessToken(authHeader.slice(7));
     } else if (linkedFile && typeof req.query.token === 'string') {
       const payload = jwt.verify(req.query.token, env.JWT_ACCESS_SECRET) as JwtPayload;
-      if (payload.file !== linkedFile) throw new UnauthorizedError('This link is not valid for this file');
+      if (payload.shared || payload.file !== linkedFile) throw new UnauthorizedError('This link is not valid for this file');
       req.user = { id: payload.sub, email: payload.email };
     } else {
       throw new UnauthorizedError('Missing or malformed Authorization header');

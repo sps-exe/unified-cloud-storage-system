@@ -145,7 +145,7 @@ export function createApp() {
     // Redact sensitive headers from logs
     redact: ['req.headers.authorization', 'req.headers.cookie', 'req.query.token'],
     serializers: {
-      req: (req: { url: string }) => ({ ...req, url: req.url.replace(/([?&]token=)[^&]+/, '$1[Redacted]') }),
+      req: (req: { url: string }) => ({ ...req, url: req.url.replace(/([?&]token=|\/shared\/)[^&?]+/, '$1[Redacted]') }),
     },
   }));
 

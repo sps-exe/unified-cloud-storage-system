@@ -176,6 +176,8 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
     start,
     stop: () => { skipped.current.push(...queue.current.splice(0)); abort.current.abort(); },
     dismiss: () => setState(IDLE),
+    // A deleted file must not stay named under the ships.
+    forget: (filename: string) => setJob((j) => (j && j.stage !== 'moving' && j.name === filename.split('/').pop() ? null : j)),
     retry: () => { const again = state.failures.map((f) => f.item); setState(IDLE); void start(again); },
     storyOf: (jobId: number) => stories.current.get(jobId),
   };

@@ -14,7 +14,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import multer from 'multer';
 import { z } from 'zod';
 import fs from 'node:fs';
-import { requireAuth, signFileToken, validateBody, validateQuery } from '../middleware/index.js';
+import { requireAuth, signFileToken, signShareToken, verifyShareToken, validateBody, validateQuery } from '../middleware/index.js';
 import { AllocationService } from '../services/allocation.service.js';
 import { AccountsService } from '../services/accounts.service.js';
 import { FilesService } from '../services/files.service.js';
@@ -315,6 +315,43 @@ filesRouter.post('/:id/link', requireAuth, async (req: Request, res: Response, n
   }
 });
 
+/** POST makes a link anyone can download this file with; DELETE switches off every link made before. */
+filesRouter.post('/:id/share', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const file = await FilesService.getFile(req.user!.id, String(req.params.id));
+    const seconds = isSampleEmail(req.user!.email) ? 3600 : 7 * 24 * 3600;
+    const madeAt = await FilesService.logShare(req.user!.id, file.id, 'FILE_SHARED');
+    res.json({ ok: true, data: { token: signShareToken(req.user!, file.id, madeAt, seconds), expiresAt: new Date(madeAt.getTime() + seconds * 1000) } });
+  } catch (err) {
+    next(err);
+  }
+});
+
+filesRouter.delete('/:id/share', requireAuth, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const file = await FilesService.getFile(req.user!.id, String(req.params.id));
+    await FilesService.logShare(req.user!.id, file.id, 'FILE_UNSHARED');
+    res.json({ ok: true, data: {} });
+  } catch (err) {
+    next(err);
+  }
+});
+
+filesRouter.get('/shared/:token', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const link = (() => { try { return verifyShareToken(String(req.params.token)); } catch { return null; } })();
+    if (!link || (await FilesService.shareStopped(link.fileId, link.madeAt))) {
+      throw new AppError(410, 'LINK_DEAD', 'This link has ended. Ask for a new one.');
+    }
+    req.user = link.user;
+    req.params.id = link.fileId;
+    req.query = {}; // always a download, never shown inside the site
+    await handleFileStream(req, res, next, false);
+  } catch (err) {
+    next(err);
+  }
+});
+
 /**
  * GET /api/files/:id/download
  * Prepares and streams file contents as an attachment.
@@ -362,7 +399,7 @@ filesRouter.delete('/:id', requireAuth, async (req: Request, res: Response, next
   try {
     const userId = req.user!.id;
     const fileId = String(req.params.id || '');
-    const result = await FilesService.softDeleteFile(userId, fileId);
+    const result = await FilesService.softDeleteFile(userId, fileId, req.query.force === '1');
     res.json({
       ok: true,
       data: result,

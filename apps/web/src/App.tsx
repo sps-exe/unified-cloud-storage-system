@@ -56,6 +56,7 @@ function DashboardApp() {
   const [dragging, setDragging] = useState(false);
   const [story, setStory] = useState<Story | null>(null);
   const [cargo, setCargo] = useState<Record<string, Array<{ color: string; bytes: number }>>>({});
+  const [names, setNames] = useState<string[]>([]); // for the folder buttons
   const [settled, setSettled] = useState(0); // the last upload the crane has finished showing
   const connected = useRef<string | null>(null);
 
@@ -87,6 +88,7 @@ function DashboardApp() {
     const next: Record<string, Array<{ color: string; bytes: number }>> = {};
     for (const f of data) (next[f.driveAccountId] ??= []).unshift({ color: kindOf(f.displayFilename, f.mimeType).color, bytes: Number(f.sizeBytes) });
     setCargo(next);
+    setNames(data.map((f) => f.displayFilename));
   }, []);
 
   const latestFetch = useRef(0);
@@ -248,12 +250,15 @@ function DashboardApp() {
       </div>
     );
   }
+  // A public demo without Google keys cannot connect real drives, so it offers no sign-up.
+  const canRegister = (config?.registrationOpen ?? true) && !(config?.sampleMode && !config.googleConfigured);
+
   if (session === 'out' || !profile) {
     return (
       <>
-        <Landing sampleMode={config?.sampleMode ?? false} registrationOpen={config?.registrationOpen ?? true} firstRun={config?.firstRun ?? false}
+        <Landing sampleMode={config?.sampleMode ?? false} registrationOpen={canRegister} firstRun={config?.firstRun ?? false}
           starting={startingSample} onSample={startSample} onAuth={(register) => setAuth({ register })} />
-        {auth && <AuthModal register={auth.register} registrationOpen={config?.registrationOpen ?? true} firstRun={config?.firstRun ?? false} onClose={() => setAuth(null)} onSuccess={() => { setAuth(null); window.scrollTo(0, 0); void fetchProfile(); }} />}
+        {auth && <AuthModal register={auth.register} registrationOpen={canRegister} firstRun={config?.firstRun ?? false} onClose={() => setAuth(null)} onSuccess={() => { setAuth(null); window.scrollTo(0, 0); void fetchProfile(); }} />}
       </>
     );
   }
@@ -278,7 +283,7 @@ function DashboardApp() {
       {isSample && (
         <div className="bg-white px-4 sm:px-6 py-1 flex flex-wrap items-center justify-between gap-x-4 text-[15px]">
           <p className="py-1"><strong>Sample mode.</strong><span className="hidden sm:inline"> Pretend drives, real UCSS.</span><span className="hidden md:inline"> It is thrown away when you leave.</span></p>
-          {config?.registrationOpen && <button className="font-bold underline underline-offset-4 decoration-2 min-h-[44px]" onClick={signOut}>Use my own drives</button>}
+          {canRegister && <button className="font-bold underline underline-offset-4 decoration-2 min-h-[44px]" onClick={signOut}>Use my own drives</button>}
         </div>
       )}
 
@@ -318,7 +323,7 @@ function DashboardApp() {
         {story && <StoryStrip story={story} />}
         {ships.length > 0 && <StorageOverview ships={ships} />}
 
-        <FileManager files={files} meta={meta} accounts={accounts ?? []}
+        <FileManager allNames={names} onDeleted={uploads.forget} files={files} meta={meta} accounts={accounts ?? []}
           search={search} onSearchChange={(val) => { setSearch(val); setPage(1); }}
           selectedAccount={selectedAccount} onAccountChange={(val) => { setSelectedAccount(val); setPage(1); }}
           selectedMime={selectedMime} onMimeChange={(val) => { setSelectedMime(val); setPage(1); }}

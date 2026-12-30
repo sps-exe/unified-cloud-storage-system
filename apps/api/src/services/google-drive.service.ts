@@ -406,7 +406,7 @@ return searchRes.data.files[0]!.id!;
    * Permanently deletes a file from Google Drive (frees quota immediately; trash would not).
    * Returns false instead of throwing so callers can finish their DB bookkeeping.
    */
-  static async deleteFile(encryptedRefreshToken: string, driveFileId: string): Promise<boolean> {
+  static async deleteFile(encryptedRefreshToken: string, driveFileId: string): Promise<boolean | 'revoked'> {
     try {
       const driveClient = this.getAuthenticatedClient(encryptedRefreshToken);
       await driveClient.files.delete({ fileId: driveFileId });
@@ -415,7 +415,7 @@ return searchRes.data.files[0]!.id!;
     } catch (error) {
       if ((error as { code?: number }).code === 404) return true;
       logger.warn({ error, driveFileId }, 'Failed to delete file from Google Drive');
-      return false;
+      return isTokenRevokedError(error) ? 'revoked' : false;
     }
   }
 }

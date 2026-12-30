@@ -136,6 +136,12 @@ class ApiClient {
     return resolveUrl(`/api/files/${fileId}/${kind}?token=${encodeURIComponent(data.token)}`);
   }
 
+  /** A download link to give to someone else. */
+  async shareUrl(fileId: string): Promise<{ url: string; expiresAt: string }> {
+    const { data } = await this.request<{ token: string; expiresAt: string }>(`/api/files/${fileId}/share`, { method: 'POST' });
+    return { url: new URL(resolveUrl(`/api/files/shared/${data.token}`), window.location.href).href, expiresAt: data.expiresAt };
+  }
+
   /** Hands the file to the browser's own downloader, so large files go to disk instead of memory. */
   async download(fileId: string): Promise<void> {
     const url = await this.fileUrl(fileId, 'download');

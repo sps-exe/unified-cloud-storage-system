@@ -48,3 +48,4 @@ export { default as Volume2 } from 'lucide-react/dist/esm/icons/volume-2.mjs';
 export { default as X } from 'lucide-react/dist/esm/icons/x.mjs';
 export { default as Zap } from 'lucide-react/dist/esm/icons/zap.mjs';
 export { default as Pause } from 'lucide-react/dist/esm/icons/pause.mjs';
+export { default as Link2 } from 'lucide-react/dist/esm/icons/link-2.mjs';

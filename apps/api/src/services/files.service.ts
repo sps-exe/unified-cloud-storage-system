@@ -10,6 +10,7 @@
 // =============================================================================
 
 import { prisma } from '@ucss/database';
+import { AccountsService } from './accounts.service.js';
 import { GoogleDriveService } from './google-drive.service.js';
 import { decryptToken } from '../lib/crypto.js';
 import { NotFoundError, AppError } from '../lib/errors.js';
@@ -267,6 +268,25 @@ export class FilesService {
     return await this.getFile(userId, fileId);
   }
 
+  /** Sharing is remembered in the activity log, so it needs no table of its own. */
+  static async logShare(userId: string, fileId: string, action: 'FILE_SHARED' | 'FILE_UNSHARED'): Promise<Date> {
+    const [row] = await prisma.$queryRaw<Array<{ created_at: Date }>>`
+      INSERT INTO audit_logs (id, user_id, action, resource_type, resource_id, created_at)
+      VALUES (gen_random_uuid(), ${userId}::uuid, ${action}, 'FILE', ${fileId}::uuid, clock_timestamp())
+      RETURNING created_at;
+    `;
+    return row!.created_at;
+  }
+
+  static async shareStopped(fileId: string, madeAt: Date): Promise<boolean> {
+    const rows = await prisma.$queryRaw<unknown[]>`
+      SELECT 1 FROM audit_logs
+      WHERE resource_type = 'FILE' AND resource_id = ${fileId}::uuid AND action = 'FILE_UNSHARED' AND created_at >= ${madeAt}
+      LIMIT 1;
+    `;
+    return rows.length > 0;
+  }
+
   /**
    * Deletes a file: removes the bytes from Google Drive (so the space is really freed),
    * releases the quota counter, and keeps the DB row as a soft-deleted audit record.
@@ -274,6 +294,7 @@ export class FilesService {
   static async softDeleteFile(
     userId: string,
     fileId: string,
+    force = false, // take it off the list even if the drive keeps its copy
   ): Promise<{ message: string }> {
     const [file] = await prisma.$queryRaw<
       Array<{
@@ -306,6 +327,10 @@ export class FilesService {
     const driveDeleted = hasBytes
       ? await GoogleDriveService.deleteFile(file.encrypted_refresh_token, file.drive_file_id!)
       : true;
+    if (driveDeleted === 'revoked') await AccountsService.markTokenExpired(userId, file.drive_account_id);
+    if (driveDeleted !== true && !force) {
+      throw new AppError(502, 'DRIVE_DELETE_FAILED', 'The drive did not delete it, so it is still in your list. Open Drives, connect that account again, then retry.');
+    }
 
     await prisma.$transaction(async (tx) => {
       const first = await tx.$executeRaw`
@@ -317,7 +342,7 @@ export class FilesService {
       // Quota is re-synced from Google periodically; this keeps it right in between.
       await tx.$executeRaw`
         UPDATE drive_accounts
-        SET quota_used_bytes = GREATEST(0::bigint, quota_used_bytes - ${hasBytes && driveDeleted ? BigInt(file.size_bytes) : 0n}::bigint),
+        SET quota_used_bytes = GREATEST(0::bigint, quota_used_bytes - ${hasBytes && driveDeleted === true ? BigInt(file.size_bytes) : 0n}::bigint),
             updated_at = NOW()
         WHERE id = ${file.drive_account_id}::uuid;
       `;

@@ -93,7 +93,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({ onClose, accounts,
         )}
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn btn-main" onClick={connect} disabled={busy !== '' || needsSetup}><Plus className="h-5 w-5" />{busy === 'connect' ? 'One moment' : isSample ? 'Add a pretend drive' : 'Connect a Google Drive'}</button>
-          {isSample && <button className="btn btn-plain" onClick={onCreateAccount}>Use my real drives</button>}
+          {isSample && config?.googleConfigured && <button className="btn btn-plain" onClick={onCreateAccount}>Use my real drives</button>}
           <button className="btn btn-quiet ml-auto" onClick={onRefresh}><RefreshCw className="h-4 w-4" />Refresh</button>
         </div>
 

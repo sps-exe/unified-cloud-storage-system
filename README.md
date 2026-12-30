@@ -18,6 +18,8 @@ The harbour on the page is not decoration. The crane goes where the server decid
 - **Lets you stop an upload.** Stop means nothing is kept; if it was too late, it says so.
 - **Repairs itself.** Space held by an upload that broke is found and given back.
 - **Works for several people.** Everyone has their own drives and files.
+- **Shares a file by link.** Anyone with the link can download it, for 7 days (1 hour in sample mode). Stop sharing switches it off.
+- **Folders and selecting.** Uploaded folders open as folders, and several files can be downloaded or deleted at once.
 - **Explains itself.** After every action: what happened, why, and what you would face without it.
 
 [How it works, in plain language](docs/HOW-IT-WORKS.md)
