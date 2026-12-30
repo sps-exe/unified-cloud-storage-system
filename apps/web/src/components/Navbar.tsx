@@ -1,6 +1,7 @@
 import React from 'react';
 import { HardDrive, LogOut, ShieldCheck, Folder } from './icons';
 import { Logo } from './Logo';
+import { MotionButton } from './MotionButton';
 
 interface NavbarProps {
   userEmail: string;
@@ -35,6 +36,7 @@ export const Navbar: React.FC<NavbarProps> = ({ userEmail, isSample, activeAccou
             </button>
           ))}
         </nav>
+        <MotionButton className="h-11 min-w-[44px] px-2.5 rounded-md inline-flex items-center justify-center gap-2 text-[15px] font-semibold hover:bg-signal hover:text-ink focus-visible:!outline-signal" />
         <span className="hidden xl:block text-sm max-w-[220px] truncate text-white/85" title={isSample ? undefined : userEmail}>{isSample ? 'Sample visitor' : userEmail}</span>
         <button onClick={onLogout} aria-label={isSample ? 'Leave the sample' : 'Sign out'} title={isSample ? 'Leave the sample' : 'Sign out'}
           className="h-11 min-w-[44px] px-2.5 rounded-md inline-flex items-center justify-center gap-2 text-[15px] font-semibold hover:bg-crane-deep transition-colors focus-visible:!outline-signal">

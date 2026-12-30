@@ -47,3 +47,4 @@ export { default as User } from 'lucide-react/dist/esm/icons/user.mjs';
 export { default as Volume2 } from 'lucide-react/dist/esm/icons/volume-2.mjs';
 export { default as X } from 'lucide-react/dist/esm/icons/x.mjs';
 export { default as Zap } from 'lucide-react/dist/esm/icons/zap.mjs';
+export { default as Pause } from 'lucide-react/dist/esm/icons/pause.mjs';

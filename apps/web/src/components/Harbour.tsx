@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { formatBytes } from '../lib/api';
 import { Check, ChevronLeft, ChevronRight, Plus, X } from './icons';
+import { still } from '../lib/motion';
 import './harbour.css';
 
 export interface Ship {
@@ -49,8 +50,7 @@ interface Props {
 }
 
 const ROWS = 3;
-const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, reducedMotion() ? 0 : ms));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, still() ? 0 : ms));
 /** Waiting for the server is real time, with or without reduced motion. */
 const tickOver = () => new Promise((r) => setTimeout(r, 60));
 const short = (name: string) => name.split('@')[0]!;
@@ -66,7 +66,7 @@ class Crane {
   place(x: number, y: number) { this.x = this.tx = x; this.y = this.ty = y; this.vx = this.vy = this.swing = this.vs = 0; this.draw(x, y, 0); }
   aim(x: number, y = this.ty) {
     this.tx = x; this.ty = y;
-    if (reducedMotion()) return this.settle();
+    if (still()) return this.settle();
     if (!this.frame) { this.last = performance.now(); this.frame = requestAnimationFrame(this.tick); }
   }
   /** Resolves when the hook has arrived. */
@@ -179,7 +179,7 @@ export function Harbour({ ships: incoming, job, onSettled, onPickShip, selectedI
   const best = ships.filter((s) => s.active).reduce<Ship | null>((top, s) => (!top || s.usable > top.usable ? s : top), null);
   const bestAt = best && best.usable > 0 ? ships.indexOf(best) : -1;
 
-  const scrollTo = (left: number) => root.current?.scrollTo({ left, behavior: reducedMotion() ? 'auto' : 'smooth' });
+  const scrollTo = (left: number) => root.current?.scrollTo({ left, behavior: still() ? 'auto' : 'smooth' });
   // With nothing to carry, the winning ship must be on screen: it is the answer the picture gives.
   useEffect(() => {
     const el = root.current;
@@ -201,7 +201,7 @@ export function Harbour({ ships: incoming, job, onSettled, onPickShip, selectedI
       const onQuay = () => hook.current(g().quayTop);
 
       // On a phone the button that was tapped may have pushed the crane out of view.
-      root.current?.parentElement?.parentElement?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+      root.current?.parentElement?.parentElement?.scrollIntoView({ block: 'nearest', behavior: still() ? 'auto' : 'smooth' });
       scrollTo(0);
       setLoad({ job: first, at: 'quay' });
       await sleep(160);
@@ -282,6 +282,8 @@ export function Harbour({ ships: incoming, job, onSettled, onPickShip, selectedI
         <div ref={root} className="harbour h-full" onScroll={(e) => setScrolled(e.currentTarget.scrollLeft)}>
           <div className={`scene ${visible ? '' : 'paused'}`} style={{ width: at.sceneW }}>
             <div className="sun" style={{ width: sun, height: sun, right: '8%', top: at.water - sun * 0.9 }} />
+            <i className="cloud" aria-hidden style={{ top: at.rail + 34 }} />
+            <i className="cloud slow" aria-hidden style={{ top: at.rail + 90 }} />
             <div className="water back" style={{ height: size.h - at.water + 12 }}><div className="wave" /></div>
 
             <div className="leg" style={{ left: 6, top: at.rail, height: at.quayTop - at.rail }} />
@@ -345,13 +347,13 @@ function Box({ job, width, height, className = '', style }: { job: Job; width: n
 }
 
 /** Counts to the new number, so the room taken is something you watch happen. */
-function useCount(value: number) {
+export function useCount(value: number) {
   const [shown, setShown] = useState(value);
   const from = useRef(value);
   useEffect(() => {
     const start = from.current;
     if (start === value) return;
-    if (reducedMotion()) { from.current = value; setShown(value); return; }
+    if (still()) { from.current = value; setShown(value); return; }
     let frame = 0;
     const t0 = performance.now();
     const step = (now: number) => {
@@ -410,6 +412,7 @@ function ShipView({ ship: s, left, at, height, hit, selected, onPick }: {
           </div>
           <div className="loadline" title="Always kept free" style={{ left: 'calc(7% - 5px)', width: 'calc(66% + 10px)', top: (s.kept / s.limit) * deckH }} />
           <div className="funnel" style={{ left: '81%', width: '10%', height: deckH * 0.3, top: deckH * 0.08 }} />
+          {s.active && <span className="smoke" aria-hidden style={{ left: '82%', top: deckH * 0.08 - 6 }}><i /><i /><i /></span>}
           <div className="bridge" style={{ left: '75%', width: '23%', top: deckH * 0.38, height: deckH * 0.62 }}><i /><i /></div>
           <svg className="hull" style={{ top: deckH, height: at.hullH }} viewBox="0 0 100 60" preserveAspectRatio="none" aria-hidden>
             <path d="M0 0H100L98 50Q97 60 90 60H20Q9 40 0 0Z" fill={fill} />

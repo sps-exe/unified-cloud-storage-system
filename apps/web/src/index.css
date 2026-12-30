@@ -42,7 +42,55 @@
 .toasts > * { animation: toast-in 260ms cubic-bezier(0.2, 0.9, 0.3, 1); }
 .rise { animation: rise 360ms cubic-bezier(0.2, 0.9, 0.3, 1) both; }
 
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after, ::backdrop { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+/* The four little drawings act out their step. */
+.hop { animation: hop 3.6s ease-in-out infinite; }
+@keyframes hop { 0%, 20% { transform: translateX(-50px); } 35%, 55% { transform: translateX(0); } 70%, 90% { transform: translateX(50px); } }
+.hold { animation: hold 2.4s ease-in-out infinite; }
+@keyframes hold { 0%, 35% { fill: transparent; } 55%, 85% { fill: #ffc21a; } }
+.sway { transform-origin: 90px 12px; animation: sway 2.6s ease-in-out infinite alternate; }
+@keyframes sway { from { transform: rotate(-9deg); } to { transform: rotate(9deg); } }
+.tick { stroke-dasharray: 80; animation: tick 2.8s ease-out infinite; }
+@keyframes tick { from { stroke-dashoffset: 80; } 40%, to { stroke-dashoffset: 0; } }
+.wiggle { transition: transform 200ms; }
+li:hover > .wiggle { transform: rotate(-6deg) scale(1.12); }
+
+/* Movement tied to scrolling. Without support, or with movement off, the page simply sits where it ends up. */
+.hookline { display: none; }
+@supports (animation-timeline: view()) {
+  html[data-motion='on'] .reveal { animation: reveal both ease-out; animation-timeline: view(); animation-range: entry 0% entry 70%; }
+  html[data-motion='on'] .from-right { animation: from-right both ease-out; animation-timeline: view(); animation-range: entry 0% cover 35%; }
+  html[data-motion='on'] .from-left { animation: from-left both ease-out; animation-timeline: view(); animation-range: entry 0% cover 35%; }
+  html[data-motion='on'] .drive { animation: drive both linear; animation-timeline: view(); }
+  html[data-motion='on'] .harbour .sun { animation: sink both linear; animation-timeline: scroll(root); animation-range: 0 90vh; }
+
+  /* A hook on a cable comes down the edge of the screen as the page goes down. */
+  @media (min-width: 900px) {
+    html[data-motion='on'] .hookline { display: block; position: fixed; z-index: 20; top: 0; right: 14px; width: 3px; height: 0; background: #101b3a; pointer-events: none; animation: lower linear both; animation-timeline: scroll(root); }
+    html[data-motion='on'] .hookline::after { content: ''; position: absolute; bottom: -22px; left: -11px; width: 25px; height: 22px; background: #f0451e; border: 3px solid #101b3a; border-radius: 3px; }
+  }
+
+  /* On a wide screen the four steps stay put and pass by sideways while you scroll. */
+  @media (min-width: 900px) and (min-height: 600px) {
+    html[data-motion='on'] .pin { height: 340vh; view-timeline: --steps block; }
+    html[data-motion='on'] .stick { position: sticky; top: 0; height: 100vh; overflow: hidden; display: flex; flex-direction: column; background: #101b3a; }
+    html[data-motion='on'] .track { display: flex; flex: 1; width: max-content; animation: track linear both; animation-timeline: --steps; animation-range: contain 0% contain 100%; }
+    html[data-motion='on'] .track > li { width: 62vw; display: flex; flex-direction: column; justify-content: center; padding-inline: 6vw; }
+    html[data-motion='on'] .track svg { height: 34vh; align-self: flex-start; }
+    html[data-motion='on'] .track h3 { font-size: clamp(40px, 5vw, 72px); }
+    html[data-motion='on'] .track p { font-size: clamp(19px, 1.8vw, 26px); margin-top: 18px; }
+    html[data-motion='on'] .progress { display: block; height: 14px; background: #f0451e; transform-origin: left; animation: fill linear both; animation-timeline: --steps; animation-range: contain 0% contain 100%; }
+  }
 }
+.progress { display: none; }
+@keyframes reveal { from { opacity: 0; transform: translateY(90px) rotate(2deg); } }
+@keyframes from-right { from { opacity: 0; transform: translateX(38vw); } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-30vw); } }
+@keyframes drive { from { transform: translateX(14vw); } to { transform: translateX(-4vw); } }
+@keyframes sink { to { translate: 0 70px; } }
+@keyframes lower { to { height: calc(100vh - 30px); } }
+@keyframes track { to { transform: translateX(calc(100vw - 100%)); } }
+@keyframes fill { from { transform: scaleX(0); } }
+
+html[data-motion='off'] { scroll-behavior: auto; }
+html[data-motion='off'] *, html[data-motion='off'] *::before, html[data-motion='off'] *::after, html[data-motion='off'] ::backdrop { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important; }
+html[data-motion='off'] .smoke { display: none; }

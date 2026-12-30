@@ -267,6 +267,7 @@ function DashboardApp() {
 
   return (
     <div className="min-h-dvh flex flex-col">
+      <span className="hookline" aria-hidden />
       <Navbar userEmail={profile.email} isSample={isSample} activeAccountsCount={active}
         onOpenAccounts={openDrives} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onLogout={signOut} />
       {connectionLost && (

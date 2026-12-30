@@ -1,6 +1,8 @@
 import React from 'react';
 import { formatBytes } from '../lib/api';
-import type { Ship } from './Harbour';
+import { useCount, type Ship } from './Harbour';
+
+const Bytes = ({ value }: { value: number }) => <span className="display text-2xl tabular-nums">{formatBytes(useCount(value))}</span>;
 
 /** The pool in numbers. The colour chips are the legend for the harbour. */
 export const StorageOverview: React.FC<{ ships: Ship[] }> = ({ ships }) => {
@@ -19,9 +21,9 @@ export const StorageOverview: React.FC<{ ships: Ship[] }> = ({ ships }) => {
   return (
     <dl className="bg-sea text-white grid grid-cols-2 md:grid-cols-5 gap-x-4 gap-y-4 px-4 sm:px-6 py-5">
       {cells.map((c, i) => (
-        <div key={c.name} className={i === 0 ? 'col-span-2 md:col-span-1' : ''}>
+        <div key={c.name} className={`reveal ${i === 0 ? 'col-span-2 md:col-span-1' : ''}`}>
           <dt className="text-sm flex items-center gap-2">{c.chip && <span className="h-3.5 w-5 border border-ink shrink-0" style={{ background: c.chip }} />}{c.name}</dt>
-          <dd className="mt-1"><span className="display text-2xl tabular-nums">{formatBytes(c.value)}</span><span className="block text-[13px] text-white/85">{c.note}</span></dd>
+          <dd className="mt-1"><Bytes value={c.value} /><span className="block text-[13px] text-white/85">{c.note}</span></dd>
         </div>
       ))}
     </dl>

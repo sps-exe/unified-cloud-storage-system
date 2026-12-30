@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Harbour, type Job, type Ship } from './Harbour';
 import { Logo } from './Logo';
+import { MotionButton } from './MotionButton';
+import { useMoving } from '../lib/motion';
 import { formatBytes } from '../lib/api';
 import { hullColor, kindOf } from '../lib/kinds';
 import { Eye, Folder, Lock, Search, ShieldCheck } from './icons';
@@ -59,20 +61,37 @@ function useDemo() {
     setJob({ id, name: item.name, label: item.label, color: kind.color, driveId: best.id, stage: 'done' });
     setShips(s.ships.map((x) => (x.id === best.id ? { ...x, managed: x.managed + item.size, usable: x.usable - item.size, cargo: [...x.cargo!, { color: kind.color, bytes: item.size }] } : x)));
   }, []);
-  useEffect(() => { const t = setTimeout(() => send(0), 900); return () => clearTimeout(t); }, [send]);
-  return { ships, job, line, busy, send, settled: () => { state.current.busy = false; setBusy(false); } };
+  // The harbour plays by itself until the visitor picks a file. A pick made while the crane works waits its turn.
+  const moving = useMoving();
+  const own = useRef<{ picked: boolean; next: number | null; turn: number }>({ picked: false, next: null, turn: 0 });
+  useEffect(() => {
+    const o = own.current;
+    if (busy || (o.next === null && (o.picked || (!moving && o.turn > 0)))) return;
+    const t = setTimeout(() => {
+      const n = o.next ?? o.turn++ % SENDS.length;
+      o.next = null;
+      send(n);
+    }, o.turn === 0 ? 900 : o.next === null ? 2600 : 100);
+    return () => clearTimeout(t);
+  }, [busy, ships, moving, send]);
+  const pick = (n: number) => {
+    own.current.picked = true;
+    if (state.current.busy) own.current.next = n;
+    else send(n);
+  };
+  return { ships, job, line, pick, settled: () => { state.current.busy = false; setBusy(false); } };
 }
 
 const Steps = () => {
   const box = (x: number, y: number, fill: string, dash = false) => <rect x={x} y={y} width="40" height="24" rx="2" fill={fill} stroke="#101b3a" strokeWidth="3" strokeDasharray={dash ? '6 5' : undefined} />;
   const steps = [
-    { title: 'Compare', text: 'UCSS looks at the free space on every drive and picks the one with the most room.', look: 'bg-signal', art: <>{[[10, 52], [60, 26], [110, 66]].map(([x, h]) => <g key={x}><rect x={x} y="10" width="34" height="90" fill="#fff" stroke="#101b3a" strokeWidth="3" /><rect x={x} y={100 - h!} width="34" height={h} fill="#1647c4" stroke="#101b3a" strokeWidth="3" /></g>)}<path d="M66 4h22l-11 13z" fill="#f0451e" stroke="#101b3a" strokeWidth="3" transform="translate(0 -1)" /></> },
-    { title: 'Hold the space', text: 'It marks that space as taken before anything travels, so two uploads can never fight over the same spot.', look: 'bg-white', art: <>{box(46, 72, '#12a06b')}{box(90, 72, '#8fc1ff')}{box(46, 44, '#ff8fb0')}{box(90, 44, 'none', true)}<path d="M10 100h154" stroke="#101b3a" strokeWidth="4" /></> },
-    { title: 'Carry it whole', text: 'The file goes to Google Drive in one piece. If the line breaks, the held space is given back.', look: 'bg-crane text-ink', art: <><path d="M10 12h160" stroke="#101b3a" strokeWidth="8" /><path d="M76 12v42M104 12v42" stroke="#101b3a" strokeWidth="3" />{box(70, 54, '#ffffff')}<path d="M10 100h154" stroke="#101b3a" strokeWidth="4" /></> },
-    { title: 'Check it', text: 'It takes a fingerprint of every byte on the way. A file only counts as saved after the drive confirms it.', look: 'bg-[#4fd3a2]', art: <><rect x="10" y="34" width="108" height="62" rx="3" fill="#fff" stroke="#101b3a" strokeWidth="3" /><path d="M38 65l18 17 34-36" fill="none" stroke="#0b7a4e" strokeWidth="10" /></> },
+    { title: 'Compare', text: 'UCSS looks at the free space on every drive and picks the one with the most room.', look: 'bg-signal', art: <>{[[10, 52], [60, 26], [110, 66]].map(([x, h]) => <g key={x}><rect x={x} y="10" width="34" height="90" fill="#fff" stroke="#101b3a" strokeWidth="3" /><rect x={x} y={100 - h!} width="34" height={h} fill="#1647c4" stroke="#101b3a" strokeWidth="3" /></g>)}<path d="M66 4h22l-11 13z" fill="#f0451e" stroke="#101b3a" strokeWidth="3" className="hop" /></> },
+    { title: 'Hold the space', text: 'It marks that space as taken before anything travels, so two uploads can never fight over the same spot.', look: 'bg-white', art: <>{box(46, 72, '#12a06b')}{box(90, 72, '#8fc1ff')}{box(46, 44, '#ff8fb0')}<rect className="hold" x="90" y="44" width="40" height="24" rx="2" fill="transparent" stroke="#101b3a" strokeWidth="3" strokeDasharray="6 5" /><path d="M10 100h154" stroke="#101b3a" strokeWidth="4" /></> },
+    { title: 'Carry it whole', text: 'The file goes to Google Drive in one piece. If the line breaks, the held space is given back.', look: 'bg-crane text-ink', art: <><path d="M10 12h160" stroke="#101b3a" strokeWidth="8" /><g className="sway"><path d="M76 12v42M104 12v42" stroke="#101b3a" strokeWidth="3" />{box(70, 54, '#ffffff')}</g><path d="M10 100h154" stroke="#101b3a" strokeWidth="4" /></> },
+    { title: 'Check it', text: 'It takes a fingerprint of every byte on the way. A file only counts as saved after the drive confirms it.', look: 'bg-[#4fd3a2]', art: <><rect x="10" y="34" width="108" height="62" rx="3" fill="#fff" stroke="#101b3a" strokeWidth="3" /><path className="tick" d="M38 65l18 17 34-36" fill="none" stroke="#0b7a4e" strokeWidth="10" /></> },
   ];
   return (
-    <ol className="grid sm:grid-cols-2 xl:grid-cols-4">
+    <ol className="track grid sm:grid-cols-2 xl:grid-cols-4">
       {steps.map((s, i) => (
         <li key={s.title} className={`${s.look} px-6 sm:px-8 pt-8 pb-10`}>
           <svg viewBox="8 0 180 106" className="h-32 w-auto" aria-hidden>{s.art}</svg>
@@ -101,11 +120,13 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
   );
 
   return (
-    <div className="min-h-dvh flex flex-col">
+    <div className="min-h-dvh flex flex-col overflow-x-clip">
+      <span className="hookline" aria-hidden />
       <div className="bg-signal">
         <header className="px-4 sm:px-8 h-16 sm:h-20 flex items-center justify-between gap-3">
           <span className="flex items-center gap-3"><Logo className="h-11 w-11" /><span className="display text-3xl">UCSS</span></span>
           <div className="flex items-center gap-2">
+            <MotionButton className="btn btn-quiet" />
             {sampleMode && registrationOpen && <button className="btn btn-quiet hidden sm:inline-flex" onClick={() => onAuth(true)}>Create an account</button>}
             <button className="btn btn-ink" onClick={() => onAuth(false)}>Sign in</button>
           </div>
@@ -122,7 +143,7 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
             <span className="font-extrabold text-[17px] w-full sm:w-auto sm:mr-1">Watch one go. Send a:</span>
             {SENDS.map((s, n) => {
               const kind = kindOf(s.name);
-              return <button key={s.name} className="btn border-2 border-ink grow sm:grow-0 !px-3 sm:!px-5" style={{ background: kind.color, color: kind.text }} disabled={demo.busy} onClick={() => demo.send(n)}><kind.Icon className="h-5 w-5" />{s.label}</button>;
+              return <button key={s.name} className="btn border-2 border-ink grow sm:grow-0 !px-3 sm:!px-5" style={{ background: kind.color, color: kind.text }} onClick={() => demo.pick(n)}><kind.Icon className="h-5 w-5" />{s.label}</button>;
             })}
           </div>
           <div className="h-[390px] sm:h-[480px] mt-2"><Harbour ships={demo.ships} job={demo.job} onSettled={demo.settled} /></div>
@@ -130,15 +151,20 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
       </div>
       <p className="bg-sea text-white px-4 sm:px-8 py-4 text-[17px]" role="status">{demo.line || 'Three made-up drives. The red flag marks the one with the most room.'}</p>
 
-      <h2 className="bg-ink text-white text-[clamp(40px,6vw,84px)] px-4 sm:px-8 pt-14 pb-10">What happens to one file</h2>
-      <Steps />
+      <div className="pin">
+        <div className="stick">
+          <h2 className="bg-ink text-white text-[clamp(40px,6vw,84px)] px-4 sm:px-8 pt-14 pb-10">What happens to one file</h2>
+          <Steps />
+          <span className="progress" aria-hidden />
+        </div>
+      </div>
 
       <section className="px-4 sm:px-8 py-16 grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-10">
         <h2 className="text-[clamp(40px,6vw,84px)] lg:sticky lg:top-10 self-start">After that, it feels like one big drive</h2>
         <ul>
           {FEATURES.map(({ Icon, title, text, color }) => (
-            <li key={title} className="flex gap-5 py-5 border-t-2 border-ink first:border-t-0 first:pt-0">
-              <span className="h-16 w-20 shrink-0 grid place-items-center border-2 border-ink rounded-sm" style={{ backgroundColor: color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 2px,transparent 2px 11px)' }}><Icon className="h-7 w-7" /></span>
+            <li key={title} className="from-right flex gap-5 py-5 border-t-2 border-ink first:border-t-0 first:pt-0">
+              <span className="wiggle h-16 w-20 shrink-0 grid place-items-center border-2 border-ink rounded-sm" style={{ backgroundColor: color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 2px,transparent 2px 11px)' }}><Icon className="h-7 w-7" /></span>
               <div><h3 className="text-2xl sm:text-[28px]">{title}</h3><p className="mt-1.5 text-[17px] leading-snug max-w-[52ch]">{text}</p></div>
             </li>
           ))}
@@ -146,8 +172,8 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
       </section>
 
       <section className="bg-sea-deep text-white px-4 sm:px-8 py-16 grid lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-10">
-        <h2 className="text-[clamp(40px,6vw,84px)]">What it will not do</h2>
-        <div className="text-[19px] leading-snug space-y-5 max-w-[56ch]">
+        <h2 className="from-left text-[clamp(40px,6vw,84px)]">What it will not do</h2>
+        <div className="reveal text-[19px] leading-snug space-y-5 max-w-[56ch]">
           <p><strong className="text-signal">It never cuts a file into pieces.</strong> A file must fit on one drive. In return, every file is a normal file in your own Google Drive, even if UCSS is gone tomorrow.</p>
           <p><strong className="text-signal">It is not a backup.</strong> Each file is stored once. If you lose that Google account, you lose the files on it.</p>
           <p><strong className="text-signal">It cannot read your Drive.</strong> Google only lets it see the files it created itself.</p>
@@ -155,7 +181,7 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
         </div>
       </section>
       <footer className="bg-ink text-white px-4 sm:px-8 py-7 flex flex-wrap items-center justify-between gap-3 text-[15px]">
-        <span>Unified Cloud Storage System by Shaurya Pratap Singh</span>
+        <span className="drive">Unified Cloud Storage System by Shaurya Pratap Singh</span>
         <a className="inline-flex items-center min-h-[44px] underline underline-offset-4 decoration-2 hover:text-signal" href="https://github.com/sps-exe/unified-cloud-storage-system">Source code</a>
       </footer>
     </div>
