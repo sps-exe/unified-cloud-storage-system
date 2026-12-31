@@ -34,6 +34,8 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
   const onlyCopies = copiesOnly && extras.length > 0; // once the spares are gone, show everything again
   const list = all.filter((f) => (!needle || f.name.toLowerCase().includes(needle)) && (!onlyCopies || f.copy));
   if (onlyCopies) list.sort((x, y) => y.bytes - x.bytes || x.copy!.localeCompare(y.copy!));
+  list.sort((x, y) => Number(x.theirs) - Number(y.theirs)); // what can be binned comes first
+  const mine = all.filter((f) => !f.theirs).length;
   const chosen = all.filter((f) => picked.has(key(f)));
   const size = (files: DriveFile[]) => files.reduce((sum, f) => sum + f.bytes, 0);
 
@@ -95,7 +97,9 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
           <div className="bg-white rounded-lg border-2 border-ink p-4 flex flex-wrap items-center gap-3">
             <p className="mr-auto text-[15px]">{extras.length > 0
               ? <><strong>{plural(extras.length, 'spare copy', 'spare copies')}</strong> using {formatBytes(size(extras))}. The oldest of each is kept.</>
-              : <><strong>No duplicates found</strong> among {plural(all.filter((f) => !f.theirs).length, 'file')} of yours.</>}</p>
+              : mine === 0 && all.length > 0
+              ? <><strong>Nothing here can be deleted yet.</strong> Other people own these files, and Google lets only the owner delete a file. Pick or add one of your own.</>
+              : <><strong>No duplicates found</strong> among {plural(mine, 'file')} of yours.</>}</p>
             <button className="btn btn-plain" onClick={() => setReload((n) => n + 1)}>Check again</button>
             {extras.length > 0 && <>
               <button className="btn btn-plain" aria-pressed={onlyCopies} onClick={() => { setCopiesOnly(!copiesOnly); setShown(25); }}>{onlyCopies ? 'Show all files' : 'See duplicates'}</button>
@@ -110,10 +114,10 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
             {list.slice(0, shown).map((f) => (
               <li key={key(f)} className="flex items-center gap-3 py-2">
                 <label className={`flex items-center gap-3 min-w-0 grow ${f.theirs ? '' : 'cursor-pointer'}`}>
-                  <input type="checkbox" className="h-5 w-5 shrink-0" disabled={f.theirs} checked={picked.has(key(f))} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(key(f))) next.add(key(f)); return next; })} />
+                  {f.theirs ? <span className="w-5 shrink-0" aria-hidden="true" /> : <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.has(key(f))} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(key(f))) next.add(key(f)); return next; })} />}
                   <span className="min-w-0">
                     <span className="block font-bold truncate" title={f.name}>{f.name}</span>
-                    <span className="block text-sm break-words">{f.theirs ? 'Shared with you by someone else, so it uses none of your space and cannot be binned here' : formatBytes(f.bytes)} · {f.email}{f.added && ' · added through UCSS'}{f.copy && <strong> · {f.extra ? 'spare copy' : 'copy to keep'}</strong>}</span>
+                    <span className="block text-sm break-words">{f.theirs ? 'Owned by someone else: only they can delete it. Uses none of your space' : formatBytes(f.bytes)} · {f.email}{f.added && ' · added through UCSS'}{f.copy && <strong> · {f.extra ? 'spare copy' : 'copy to keep'}</strong>}</span>
                   </span>
                 </label>
                 {f.link && <a className="underline text-sm shrink-0" href={f.link} target="_blank" rel="noreferrer">Open</a>}
