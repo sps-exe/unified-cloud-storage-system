@@ -8,6 +8,7 @@ import { ToastProvider, useToast } from './components/Toast';
 import { Navbar } from './components/Navbar';
 import { Harbour, type Ship } from './components/Harbour';
 import { StorageOverview } from './components/StorageOverview';
+import { SiteLinks } from './components/SiteLinks';
 import { StoryStrip, type Story } from './components/StoryStrip';
 import { UploadBar } from './components/UploadBar';
 import { FileManager } from './components/FileManager';
@@ -344,7 +345,7 @@ function DashboardApp() {
           page={page} onPageChange={setPage} onOpenUpload={() => setUploadFiles([])} onRefresh={refreshAll} tell={setStory} isLoading={isLoadingFiles} />
         {active > 0 && <DriveFiles drives={accounts!.filter((a) => a.status === 'ACTIVE').map((a) => `${a.id}:${a.fullAccess}:${a.fileCount}`).join()} isSample={isSample} onChanged={() => { setStory(null); refreshAll(); }} />}
       </main>
-      <footer className="bg-ink text-white px-4 sm:px-6 py-6 text-[15px]">Your files stay in your own Google Drives. UCSS keeps only the list.</footer>
+      <footer className="bg-ink text-white px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3 text-[15px]"><span>Your files stay in your own Google Drives. UCSS keeps only the list.</span><SiteLinks /></footer>
 
       {dragging && (
         <div className="fixed inset-0 z-40 bg-signal grid place-items-center text-center px-6 pointer-events-none">

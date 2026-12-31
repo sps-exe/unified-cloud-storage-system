@@ -120,4 +120,4 @@ DATABASE_URL=postgresql://user:password@localhost:5432/ucss_test pnpm db:deploy
 DATABASE_URL=postgresql://user:password@localhost:5432/ucss_test pnpm --filter @ucss/api test
 ```
 
-[Report a security problem](SECURITY.md) · [Contribute](CONTRIBUTING.md) · MIT © Shaurya Pratap Singh
+[Report a security problem](SECURITY.md) · [Contribute](CONTRIBUTING.md) · [Contact](mailto:spswork01@gmail.com) · MIT © Shaurya Pratap Singh

@@ -63,6 +63,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ onSuccess, onClose, regist
           )}
         </div>
         <button type="submit" className="btn btn-main w-full" disabled={loading}>{loading ? 'One moment' : isRegister ? 'Create account' : 'Sign in'}</button>
+        {isRegister && <p className="text-sm text-center">By creating an account you accept the <a className="underline" href="/terms.html" target="_blank">terms</a> and <a className="underline" href="/privacy.html" target="_blank">privacy page</a>.</p>}
         <div className="text-center">
           {!registrationOpen && !isRegister ? <p className="note">This server takes no new accounts. Ask its owner to let you in.</p>
             : <button type="button" className="btn btn-quiet" onClick={() => { setIsRegister(!isRegister); setError(null); }}>{isRegister ? 'I already have an account' : 'I need an account'}</button>}

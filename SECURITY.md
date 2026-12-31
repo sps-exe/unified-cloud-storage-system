@@ -88,15 +88,13 @@ This repository is public, so assume an attacker knows every line. Nothing here 
 
 ## 🚨 Reporting a Vulnerability
 
-If you discover a security vulnerability within UCSS, **do not open a public GitHub issue**.
+If you discover a security vulnerability within UCSS, **do not post it publicly**.
 
-Report it through GitHub: the repository's **Security** tab, then **Report a vulnerability**.
+Email it to **spswork01@gmail.com**.
 
 ### What to Include in Your Report
 1. Description of the vulnerability and its potential impact.
 2. Step-by-step reproduction instructions or proof-of-concept script.
 3. Affected components, routes, or files.
 
-### Response Commitment
-- **Initial Response:** Within 48 hours of report receipt.
-- **Triage & Patch:** We commit to releasing a patched version within 7 business days for verified high-severity issues.
+You will get a reply as soon as possible, and verified problems are fixed first.

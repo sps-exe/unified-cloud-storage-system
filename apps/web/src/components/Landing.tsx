@@ -6,6 +6,7 @@ import { useMoving } from '../lib/motion';
 import { formatBytes } from '../lib/api';
 import { hullColor, kindOf } from '../lib/kinds';
 import { Eye, Folder, Lock, Search, ShieldCheck } from './icons';
+import { SiteLinks } from './SiteLinks';
 
 const GB = 1024 ** 3;
 const START = [['personal', 4.5], ['college', 7.6], ['old phone', 1.2]] as const;
@@ -177,13 +178,13 @@ export function Landing({ sampleMode, registrationOpen, firstRun, starting, onSa
         <div className="reveal text-[19px] leading-snug space-y-5 max-w-[56ch]">
           <p><strong className="text-signal">It never cuts a file into pieces.</strong> A file must fit on one drive. In return, every file is a normal file in your own Google Drive, even if UCSS is gone tomorrow.</p>
           <p><strong className="text-signal">It is not a backup.</strong> Each file is stored once. If you lose that Google account, you lose the files on it.</p>
-          <p><strong className="text-signal">It cannot read your Drive.</strong> Google only lets it see the files it created itself.</p>
+          <p><strong className="text-signal">It cannot read your Drive.</strong> Google only lets it see the files it created, and older ones you pick yourself.</p>
           <div className="pt-3">{main}</div>
         </div>
       </section>
       <footer className="bg-ink text-white px-4 sm:px-8 py-7 flex flex-wrap items-center justify-between gap-3 text-[15px]">
         <span>Unified Cloud Storage System by Shaurya Pratap Singh</span>
-        <a className="inline-flex items-center min-h-[44px] underline underline-offset-4 decoration-2 hover:text-signal" href="https://github.com/sps-exe/unified-cloud-storage-system">Source code</a>
+        <SiteLinks />
       </footer>
     </div>
   );
