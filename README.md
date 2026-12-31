@@ -1,30 +1,54 @@
 # UCSS: many drives, one place
 
-**Try it live: https://ucss-api-gcou.onrender.com** (press "Try it with pretend drives". It runs on a free host, so the first visit can take a minute to wake.)
+[![CI](https://github.com/sps-exe/unified-cloud-storage-system/actions/workflows/ci.yml/badge.svg)](https://github.com/sps-exe/unified-cloud-storage-system/actions/workflows/ci.yml)
 
-UCSS (Unified Cloud Storage System) joins the free space of several Google Drive accounts into one place for your files. You add a file, and UCSS puts it on the drive with the most room. One search box finds it again, whichever account it is on.
+**Three Google accounts, three half-full drives, and no idea where that file went.** UCSS (Unified Cloud Storage System) joins them into one. You add a file, it goes on the drive with the most room, and one search box finds it again.
 
-![The UCSS dashboard. Files are containers, drives are ships, and a crane has just put a container on one of them.](docs/ucss.png)
+### [▶ Try it live](https://ucss-api-gcou.onrender.com)
 
-The harbour on the page is not decoration. The crane goes where the server decided, and a sentence under it says which drive and why. Each file is a container in the colour of its kind, brown containers are everything else on the drive, striped ones are space being held, the dashed line is the part kept empty, and the red flag marks the drive that gets the next file.
+Press **Try it with pretend drives**: no sign-up, no Google account. It runs on a free host, so the first visit can take a minute to wake.
+
+![The UCSS dashboard. Drives are ships, files are containers, and a sentence below says which drive got the file.](docs/ucss.png)
+
+Each drive is a ship and each file a container. A crane carries your file to the ship the server chose, and a sentence says which one and why.
 
 ## What it does
 
-- **Picks the drive for you.** The one with the most room gets the file. You can also choose one yourself.
-- **Searches, sorts and filters every drive at once.** By name, kind, drive, date or size.
-- **Shows files without downloading them.** Images, PDF, text, and video or audio you can jump around in.
-- **Opens as a folder on your computer** (WebDAV), in Finder, File Explorer or Linux.
-- **Locks private files in your browser** with a passphrase, before they are uploaded.
-- **Lets you stop an upload.** Stop means nothing is kept; if it was too late, it says so.
-- **Repairs itself.** Space held by an upload that broke is found and given back.
-- **Works for several people.** Everyone has their own drives and files.
-- **Shares a file by link.** Anyone with the link can download it, for 7 days (1 hour in sample mode). Stop sharing switches it off.
-- **Folders and selecting.** Uploaded folders open as folders, and several files can be downloaded or deleted at once.
-- **Explains itself.** After every action: what happened, why, and what you would face without it.
+| You want to | UCSS does this |
+|---|---|
+| Add a file without checking which account has space | Puts it on the drive with the most room, or one you choose |
+| Find a file | Searches, sorts and filters all drives at once |
+| Get space back | **Clean up** finds duplicates across drives and moves the spare copies to Trash |
+| Look before downloading | Previews images, PDF, text, video and audio |
+| Use it like a normal folder | Opens in Finder or File Explorer (WebDAV) |
+| Keep something private | Locks the file in your browser with a passphrase before it is uploaded |
+| Send it to someone | A link that works for 7 days and can be switched off |
 
-[How it works, in plain language](docs/HOW-IT-WORKS.md)
+![Clean up: spare copies found across three drives and ticked, with the oldest of each kept.](docs/clean-up.png)
 
-## Try it
+## How it works
+
+```mermaid
+flowchart LR
+  B[Your browser] --> S[UCSS server]
+  F[Finder / Explorer] -- WebDAV --> S
+  S --> P[(PostgreSQL: the list and the numbers)]
+  S --> G[Google Drive: the files]
+```
+
+For every upload the server **compares** the free room, **holds** the space, **sends** the file and only then **confirms** it. If anything breaks halfway, the space is given back.
+
+[The full story, in plain language](docs/HOW-IT-WORKS.md)
+
+## The engineering behind it
+
+- **No double booking.** Choosing a drive locks its row (`SELECT … FOR UPDATE`), so two uploads at the same moment cannot claim the same space.
+- **Self-repair.** A background job finds uploads that stopped, frees their space and recounts every drive (`FOR UPDATE SKIP LOCKED`).
+- **Holds up in a crowd.** Passwords are hashed off the main thread, and uploads, sign-ins and folder listings are capped, so a rush gets "busy, try again" and not a frozen site.
+- **Least access.** It asks Google only for `drive.file`: files it creates, plus older ones you pick yourself. Keys are stored encrypted (AES-256-GCM).
+- **Tested against a real database**, including the races and a second user trying to reach the first one's files.
+
+## Run it yourself
 
 You need [Docker](https://www.docker.com/) and Node 22 or newer.
 
@@ -63,7 +87,7 @@ pnpm build && pnpm start          # http://localhost:4000
 | `APP_URL` | The public address of your server. Use https for anything that is not your own computer. |
 | `SAMPLE_MODE` | `true` lets visitors try pretend drives. Their files are limited to 25 MB each and deleted after 6 hours or a restart. |
 | `ALLOW_REGISTRATION` | `false` closes sign-up after you have your account. |
-| `TRUST_PROXY` | How many proxies stand in front of the server: `1` for nginx or Railway, `3` on Render. Too low and all visitors share one rate limit, too high and a visitor can fake their address. |
+| `TRUST_PROXY` | How many proxies stand in front of the server: `1` for nginx, `3` on Render. Too low and all visitors share one rate limit, too high and a visitor can fake their address. |
 | `MAX_UPLOAD_BYTES` | The biggest single file. 2 GB by default. |
 | `RECONCILE_INTERVAL_MINUTES` | How often the repair runs. 10 by default. |
 
@@ -72,7 +96,7 @@ pnpm build && pnpm start          # http://localhost:4000
 - **A file is never cut into pieces.** It has to fit on one drive. In return it stays a normal file in your own Google Drive, in a folder called `_UCSS_ROOT_`.
 - **It is not a backup.** Each file is stored once.
 - **Deleting is final.** Files skip the Google bin, because the bin still uses space.
-- **Clean up** lists what you already own in each drive, biggest first, finds duplicates across drives, and moves what you pick to Google's Trash. UCSS only ever asks for `drive.file`: the files it creates, plus older ones you choose in Google's own window with **Pick old files**. It never gets your whole Drive.
+- **Clean up** only sees what UCSS created, plus older files you choose in Google's own window with **Pick old files**. It never gets your whole Drive.
 - The folder on your computer has no sub-folders: a file from a folder upload shows as `photos∕cat.png` (a look-alike slash). Windows only accepts the folder over https.
 - Signing out ends your sessions on every device.
 - Updating an older install runs one small database change (`pnpm db:deploy`; Docker does it by itself).
@@ -80,7 +104,7 @@ pnpm build && pnpm start          # http://localhost:4000
 
 ## Built with
 
-React, TypeScript and Tailwind for the page. Express and PostgreSQL, mostly plain SQL, for the server.
+React, TypeScript and Tailwind for the page. Express, Prisma and PostgreSQL (plain SQL where locking matters) for the server. Docker for deployment, GitHub Actions for checks.
 
 ```
 apps/web            the page

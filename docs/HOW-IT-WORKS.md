@@ -56,6 +56,18 @@ UCSS could cut a 20 GB file into three parts on three drives. It does not, on pu
 
 The price is that a file must fit on one drive.
 
+## Finding duplicates
+
+**Clean up** asks every drive for its files. Google gives a fingerprint (checksum) for each, so two files with the same fingerprint are identical, whatever their names or accounts. The oldest is kept and the rest are offered for Google's Trash, where they stay for 30 days.
+
+UCSS only has the `drive.file` permission, so by itself it sees just the files it uploaded. For older ones you press **Pick old files** and choose them in Google's own window. A file someone else shared with you is listed but cannot be binned: only its owner can.
+
+## When many people arrive at once
+
+- Checking a password is slow on purpose, so it runs on a separate thread and the server keeps answering everyone else.
+- Only so many sign-ins, uploads and folder listings run at the same moment. The next one is told "busy, try again in a few seconds".
+- Uploads are written to disk, never held whole in memory.
+
 ## The repair
 
 A laptop closes in the middle of an upload. The server was holding 2 GB and nobody will ever finish. Every 10 minutes (or when you press **Check and repair**) the server:
