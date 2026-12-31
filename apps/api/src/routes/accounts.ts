@@ -4,6 +4,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import { AccountsService } from '../services/accounts.service.js';
+import { DriveBrowseService } from '../services/drive-browse.service.js';
 import { requireAuth } from '../middleware/index.js';
 import { NotFoundError } from '../lib/errors.js';
 import type { ApiResponse } from '@ucss/shared';
@@ -38,6 +39,27 @@ accountsRouter.get(
     }
   },
 );
+
+// ─── GET /api/accounts/files ──────────────────────────────────────────────────
+// What is already in every connected drive, biggest first
+accountsRouter.get('/files', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const search = String(req.query['q'] ?? '').slice(0, 100);
+    res.status(200).json({ ok: true, data: await DriveBrowseService.list(req.user!.id, search) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// ─── POST /api/accounts/:id/trash ─────────────────────────────────────────────
+accountsRouter.post('/:id/trash', async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await DriveBrowseService.trash(req.user!.id, String(req.params['id']), String(req.body?.fileId ?? ''));
+    res.status(200).json({ ok: true, data: { trashed: true } });
+  } catch (error) {
+    next(error);
+  }
+});
 
 // ─── POST /api/accounts/:id/sync ──────────────────────────────────────────────
 // Forces an immediate quota sync with Google Drive API and takes a snapshot

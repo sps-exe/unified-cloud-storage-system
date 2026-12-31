@@ -68,7 +68,7 @@ It uses `FOR UPDATE SKIP LOCKED`: when two repairs run at once, each takes rows 
 
 ## Connecting a Google account safely
 
-UCSS never sees your Google password. You sign in at Google, and Google gives the server a **refresh token**, a key that only works for files UCSS created. It is encrypted with AES-256-GCM before it goes into the database.
+UCSS never sees your Google password. You sign in at Google, and Google gives the server a **refresh token**, a key to that account's Drive (needed to list and bin files you already had). It is encrypted with AES-256-GCM before it goes into the database.
 
 One attack had to be stopped. An attacker starts "Connect Google Drive" in their own account, copies the Google link and sends it to you. You click, Google asks, you agree, and now **your** Drive is in **their** pool.
 

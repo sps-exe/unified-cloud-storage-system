@@ -11,7 +11,7 @@ your server. This is a one-time, ~5 minute job per UCSS installation (not per us
 1. **APIs & Services → OAuth consent screen** (or **Google Auth Platform** in the newer console).
 2. User type **External**. Fill in app name, support email, developer email.
 3. **Scopes**: add
-   - `https://www.googleapis.com/auth/drive.file` — UCSS can only see files it created itself (least privilege)
+   - `https://www.googleapis.com/auth/drive` — lets UCSS store files and list or bin the ones you already had (restricted scope: unverified apps show a warning and are limited to 100 users)
    - `.../auth/userinfo.email` and `openid` — to show which Google account is linked
 4. **Publish the app** (Audience → *In production*). This matters:
 

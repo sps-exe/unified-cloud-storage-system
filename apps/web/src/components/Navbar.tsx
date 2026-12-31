@@ -1,5 +1,5 @@
 import React from 'react';
-import { HardDrive, LogOut, ShieldCheck, Folder } from './icons';
+import { HardDrive, LogOut, ShieldCheck, Folder, Search } from './icons';
 import { Logo } from './Logo';
 import { MotionButton } from './MotionButton';
 
@@ -10,12 +10,14 @@ interface NavbarProps {
   onOpenAccounts: () => void;
   onOpenAdmin: () => void;
   onOpenWebdav: () => void;
+  onOpenAllFiles: () => void;
   onLogout: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ userEmail, isSample, activeAccountsCount, onOpenAccounts, onOpenAdmin, onOpenWebdav, onLogout }) => {
+export const Navbar: React.FC<NavbarProps> = ({ userEmail, isSample, activeAccountsCount, onOpenAccounts, onOpenAdmin, onOpenWebdav, onOpenAllFiles, onLogout }) => {
   const items = [
     { label: 'Drives', full: `Drives, ${activeAccountsCount} connected`, count: activeAccountsCount, Icon: HardDrive, onClick: onOpenAccounts },
+    ...(isSample ? [] : [{ label: 'All my files', full: 'Everything already in your drives', Icon: Search, onClick: onOpenAllFiles }]),
     { label: 'Open as a folder', full: 'Open as a folder on this computer', Icon: Folder, onClick: onOpenWebdav },
     { label: 'Check-up', full: 'Check-up', Icon: ShieldCheck, onClick: onOpenAdmin },
   ];

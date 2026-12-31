@@ -21,12 +21,12 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
   redact: ['req.headers.authorization', 'req.headers.cookie']
   ```
 
-### 2. Least Privilege OAuth 2.0 Scope
-- The system requests only the narrowest possible scope:
+### 2. OAuth 2.0 Scope
+- The system requests full Drive access:
   ```
-  https://www.googleapis.com/auth/drive.file
+  https://www.googleapis.com/auth/drive
   ```
-- This ensures UCSS can only create, view, and modify files that UCSS itself has created inside its dedicated root folder (`_UCSS_ROOT_`). It cannot access, read, or delete personal photos, documents, or spreadsheets in your Google Drive.
+- It is needed to list files you already had and move the ones you choose to Trash. A stolen token or database plus encryption key would therefore reach the whole Drive. Uploads still go into `_UCSS_ROOT_`, and the list only moves files to Trash (never permanent delete).
 
 ### 3. Google connection tied to one browser
 - Starting a connection sets a random one-time value in an HttpOnly cookie. The same value travels, encrypted together with the user's ID and the time, in the OAuth `state`.

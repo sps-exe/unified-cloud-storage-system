@@ -5,7 +5,7 @@
 // Powered by modular @googleapis/drive and google-auth-library (boots in ~50ms).
 // 
 // SECURITY PRINCIPLES:
-//   - Scope: strictly 'https://www.googleapis.com/auth/drive.file' (least privilege).
+//   - Scope: full 'drive', because people list and bin files they already had. Deleting from that list only moves to Trash.
 //   - Refresh tokens are encrypted with AES-256-GCM before database insertion.
 //   - State parameter is encrypted and carries a nonce that must match a cookie in the browser that started
 //     the connection, so nobody can be tricked into adding their Drive to someone else's pool.
@@ -23,7 +23,7 @@ import crypto from 'crypto';
 import stream from 'node:stream';
 
 export const DRIVE_SCOPES = [
-  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive',
   'https://www.googleapis.com/auth/userinfo.email',
   'openid',
 ];
@@ -45,7 +45,7 @@ export function isTokenRevokedError(error: unknown): boolean {
 }
 
 /** Maps a raw Google error to TOKEN_EXPIRED (so callers can flag the account) or a generic 502. */
-function driveError(error: unknown, fallback: string): AppError {
+export function driveError(error: unknown, fallback: string): AppError {
   if (isTokenRevokedError(error)) {
     // Not 401: that would tell the browser or a mounted drive that the *UCSS* login is wrong.
     return new AppError(409, 'TOKEN_EXPIRED', 'Google Drive access was revoked or expired. Reconnect the account.');
@@ -399,6 +399,35 @@ return searchRes.data.files[0]!.id!;
     } catch (error) {
       logger.error({ error, driveFileId: params.driveFileId }, 'Google Drive file download failed');
       throw driveError(error, 'Failed to stream file from Google Drive');
+    }
+  }
+
+  /**
+   * The biggest files the person owns in one drive, whether or not UCSS put them there.
+   * shortcut: first 100 matches per drive, page through with nextPageToken if searching is not enough.
+   */
+  static async listOwnFiles(encryptedRefreshToken: string, search: string): Promise<drive_v3.Schema$File[]> {
+    const name = search ? ` and name contains '${search.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'` : '';
+    try {
+      const res = await this.getAuthenticatedClient(encryptedRefreshToken).files.list({
+        q: `trashed = false and 'me' in owners and mimeType != 'application/vnd.google-apps.folder'${name}`,
+        orderBy: 'quotaBytesUsed desc',
+        pageSize: 100,
+        fields: 'files(id,name,quotaBytesUsed,modifiedTime,webViewLink)',
+        spaces: 'drive',
+      });
+      return res.data.files ?? [];
+    } catch (error) {
+      throw driveError(error, 'Failed to list files in Google Drive');
+    }
+  }
+
+  /** Moves a file to Google's Trash, where it can be restored for 30 days. */
+  static async trashFile(encryptedRefreshToken: string, driveFileId: string): Promise<void> {
+    try {
+      await this.getAuthenticatedClient(encryptedRefreshToken).files.update({ fileId: driveFileId, requestBody: { trashed: true } });
+    } catch (error) {
+      throw driveError(error, 'Google did not move this file to Trash');
     }
   }
 
