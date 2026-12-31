@@ -28,7 +28,7 @@ export interface StoreFileInput {
 }
 
 /** Uploads this process is working on right now. The repair job must not take them for abandoned ones. */
-const working = new Map<string, { holds: number; stop: boolean }>();
+const working = new Map<string, { holds: number; stop: boolean; saving?: boolean }>();
 export const uploadsInProgress = () => [...working.keys()];
 
 export class UploadService {
@@ -61,6 +61,7 @@ export class UploadService {
     if (!row) return { saved: false };
     if (row.status === 'COMPLETED') return { saved: true };
     const entry = working.get(fileId);
+    if (entry?.saving) return { saved: true }; // too late: it is being written down as saved right now
     if (entry) entry.stop = true; // noticed before the file counts as saved
     await this.cancelReservation(userId, fileId, 'Stopped by you');
     return { saved: false };
@@ -163,6 +164,8 @@ export class UploadService {
       }));
 
       stopped();
+      const entry = working.get(fileId);
+      if (entry) entry.saving = true; // no await between the check above and this, so Stop cannot slip in
       await AllocationService.commitUploadSuccess({
         fileId,
         uploadOperationId,

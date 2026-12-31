@@ -137,7 +137,7 @@ export function Harbour({ ships: incoming, job, onSettled, onPickShip, selectedI
     const n = Math.max(1, ships.length);
     const gap0 = small ? 6 : 14;
     const quay = small ? 90 : Math.min(230, Math.max(150, size.w * 0.14));
-    const shipW = Math.min(small ? 190 : 400, Math.max(small ? 80 : 180, (size.w - quay - gap0 * (n + 1)) / n));
+    const shipW = Math.min(small ? 190 : 400, Math.max(small ? 68 : 180, (size.w - quay - gap0 * (n + 1)) / n));
     const sceneW = Math.max(size.w, quay + n * (shipW + gap0) + gap0);
     const gap = (sceneW - quay - n * shipW) / (n + 1);
     const water = size.h - (small ? 30 : 38);
@@ -270,7 +270,7 @@ export function Harbour({ ships: incoming, job, onSettled, onPickShip, selectedI
   const caption = !job
     ? { tone: '', text: ships.length === 0 ? 'Every drive you add becomes a ship here.' : best && bestAt >= 0 ? `Next file goes to ${short(best.name)}. It has the most room.` : 'No ship can take a file right now.' }
     : landed >= job.id && job.stage === 'done' ? { tone: 'good', text: `${job.name} is on ${target ? short(target.name) : 'the drive'}.` }
-      : landed >= job.id && job.stage === 'failed' ? { tone: 'bad', text: `${job.name} was not saved.` }
+      : landed >= job.id && job.stage === 'failed' ? { tone: 'bad', text: `${job.name} was not saved. See why below.` }
         : target ? { tone: 'busy', text: `${job.name} goes to ${short(target.name)}. ${job.picked ? 'You picked it.' : 'It has the most room.'}` }
           : { tone: 'busy', text: `Looking for room for ${job.name}` };
 

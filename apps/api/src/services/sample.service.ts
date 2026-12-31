@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { prisma } from '@ucss/database';
 import { env } from '../lib/env.js';
+import { withLock } from '../lib/lock.js';
 import { encryptToken } from '../lib/crypto.js';
 import { AppError, ForbiddenError, NotFoundError } from '../lib/errors.js';
 import { createSampleDrive, isSampleEmail, newSampleEmail, removeSampleDrive, sampleEmailPattern, setSampleDrivePlugged, wipeSampleFolder } from '../lib/sample-drive.js';
@@ -26,6 +27,11 @@ const EXTRA_DRIVES = ['family@pretend.drive', 'camera@pretend.drive', 'spare@pre
 
 export class SampleService {
   static async start(): Promise<{ user: UserProfile; tokens: TokenPair }> {
+    // One at a time, or a crowd all passes the count before anyone is added.
+    return withLock('samples', () => this.create());
+  }
+
+  private static async create(): Promise<{ user: UserProfile; tokens: TokenPair }> {
     if (!env.SAMPLE_MODE) throw new ForbiddenError('Sample mode is turned off on this server');
     await this.purge(LIFETIME_HOURS);
     const [live] = await prisma.$queryRaw<Array<{ n: number }>>`SELECT COUNT(*)::int AS n FROM users WHERE email LIKE ${sampleEmailPattern}`;
@@ -42,10 +48,14 @@ export class SampleService {
 
   static async addDrive(user: { id: string; email: string }): Promise<void> {
     this.requireSample(user);
-    const taken = await prisma.$queryRaw<Array<{ google_email: string }>>`SELECT google_email FROM drive_accounts WHERE user_id = ${user.id}::uuid`;
+    await withLock(`drives:${user.id}`, () => this.addNextDrive(user.id));
+  }
+
+  private static async addNextDrive(userId: string): Promise<void> {
+    const taken = await prisma.$queryRaw<Array<{ google_email: string }>>`SELECT google_email FROM drive_accounts WHERE user_id = ${userId}::uuid`;
     const name = EXTRA_DRIVES.find((n) => !taken.some((t) => t.google_email === n));
     if (!name) throw new AppError(409, 'SAMPLE_LIMIT', 'Six pretend drives is the most in sample mode. With real accounts there is no limit.');
-    await this.insertDrive(user.id, { name, limit: 30 * MB, otherUsed: 0 });
+    await this.insertDrive(userId, { name, limit: 30 * MB, otherUsed: 0 });
   }
 
   /** Unplugging makes the pretend drive answer like Google does after someone withdraws access. */

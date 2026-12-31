@@ -30,6 +30,9 @@ import { UploadService } from '../services/upload.service.js';
 import { logger } from '../lib/logger.js';
 import { AppError, ValidationError } from '../lib/errors.js';
 import { uploadTmpDir } from '../lib/tmp.js';
+import { withLock } from '../lib/lock.js';
+import { atOnce } from '../middleware/at-once.js';
+import { uploadSlots } from '../middleware/upload-slots.js';
 import { nameSchema, uploadLimit } from './files.js';
 import { verifyAccessToken } from '../middleware/index.js';
 import { contentDisposition, guessMime, lockDownContent, parseRange, pipeToResponse } from '../lib/http.js';
@@ -185,6 +188,10 @@ webdavRouter.options('*', (_req: Request, res: Response) => {
 });
 
 // ─── 2. PROPFIND Handler (Directory & File Metadata) ────────────────────────
+
+// A listing is built whole in memory, so only so many may be on their way out at once.
+const listingSlots = atOnce(20, 8);
+webdavRouter.all('*', (req, res, next) => (req.method === 'PROPFIND' ? listingSlots(req, res, next) : next()));
 
 webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) => {
   if (req.method !== 'PROPFIND') {
@@ -380,7 +387,7 @@ webdavRouter.head('*', async (req: Request, res: Response, next: NextFunction) =
 
 // ─── 4. PUT Handler (Native Desktop File Upload) ────────────────────────────
 
-webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) => {
+webdavRouter.put('*', uploadSlots, async (req: Request, res: Response, next: NextFunction) => {
   const tmpPath = path.join(uploadTmpDir(), `webdav-${crypto.randomUUID()}`);
   try {
     const userId = req.user!.id;
@@ -422,7 +429,12 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
       mimeType: guessMime(filename, req.headers['content-type']),
     });
 
-    if (previous) await FilesService.softDeleteFile(userId, previous.id, true);
+    // The upload took a while: delete the old copy only if it is still there under this name, not renamed away.
+    if (previous) await withLock(`dav:${userId}`, async () => {
+      if (await prisma.file.findFirst({ where: { id: previous.id, displayFilename: filename, isDeleted: false } })) {
+        await FilesService.softDeleteFile(userId, previous.id, true);
+      }
+    });
     res.status(previous ? 204 : 201).end();
   } catch (error) {
     logger.error({ error }, 'WebDAV PUT upload failed');
@@ -444,16 +456,13 @@ webdavRouter.delete('*', async (req: Request, res: Response, next: NextFunction)
       return;
     }
 
-    const file = await findFile(userId, filename);
-
-    if (!file) {
-      res.status(404).send('File not found');
-      return;
-    }
-
-    await FilesService.softDeleteFile(userId, file.id);
-    await setAsideOlder(userId, filename);
-    res.status(204).end();
+    await withLock(`dav:${userId}`, async () => {
+      const file = await findFile(userId, filename);
+      if (!file) return void res.status(404).send('File not found');
+      await FilesService.softDeleteFile(userId, file.id);
+      await setAsideOlder(userId, filename);
+      res.status(204).end();
+    });
   } catch (error) {
     next(error);
   }
@@ -475,29 +484,23 @@ webdavRouter.all('*', async (req: Request, res: Response, next: NextFunction) =>
     }
 
     const destUrl = new URL(destinationHeader, `http://${req.headers.host || 'localhost'}`);
-    const destFilename = davName(destUrl.pathname.replace(/^\/webdav\/?/, ''));
+    // Trimmed like the stored name, or "a.txt " would count as another file and set this one aside.
+    const destFilename = davName(destUrl.pathname.replace(/^\/webdav\/?/, '')).trim();
 
-    const file = await findFile(userId, sourceFilename);
+    await withLock(`dav:${userId}`, async () => {
+      const file = await findFile(userId, sourceFilename);
+      if (!file) return void res.status(404).send('Source file not found');
+      if (!destFilename) return void res.status(400).send('Destination must be a file name directly under /webdav/');
 
-    if (!file) {
-      res.status(404).send('Source file not found');
-      return;
-    }
-
-    if (!destFilename.trim()) {
-      res.status(400).send('Destination must be a file name directly under /webdav/');
-      return;
-    }
-
-    const clobbered = destFilename === sourceFilename ? undefined : await findFile(userId, destFilename);
-    if (clobbered && String(req.headers['overwrite'] ?? 'T').toUpperCase() === 'F') {
-      res.status(412).send('Destination exists and Overwrite is F');
-      return;
-    }
-    await FilesService.renameFile(userId, file.id, destFilename);
-    if (clobbered) await FilesService.softDeleteFile(userId, clobbered.id, true);
-    if (destFilename !== sourceFilename) await setAsideOlder(userId, sourceFilename);
-    res.status(clobbered ? 204 : 201).end();
+      const clobbered = destFilename === sourceFilename ? undefined : await findFile(userId, destFilename);
+      if (clobbered && String(req.headers['overwrite'] ?? 'T').toUpperCase() === 'F') {
+        return void res.status(412).send('Destination exists and Overwrite is F');
+      }
+      await FilesService.renameFile(userId, file.id, destFilename);
+      if (clobbered) await FilesService.softDeleteFile(userId, clobbered.id, true);
+      if (destFilename !== sourceFilename) await setAsideOlder(userId, sourceFilename);
+      res.status(clobbered ? 204 : 201).end();
+    });
   } catch (error) {
     next(error);
   }

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, Upload, Download, Edit2, Trash2, Eye, ChevronLeft, ChevronRight, Copy, Check, X, Link2, Folder } from './icons';
-import { api, copyText, formatBytes } from '../lib/api';
+import { api, copyText, formatBytes, RequestError } from '../lib/api';
 import { hullColor, kindOf } from '../lib/kinds';
 import { useToast } from './Toast';
 import { FilePreviewModal } from './FilePreviewModal';
@@ -160,9 +160,12 @@ export const FileManager: React.FC<FileManagerProps> = ({
     const file = deleting;
     if (!file) return;
     void attempt(async () => {
-      const { data } = await api.request<{ message: string }>(`/api/files/${file.id}${force ? '?force=1' : ''}`, { method: 'DELETE' });
+      const answer = await api.request<{ message: string }>(`/api/files/${file.id}${force ? '?force=1' : ''}`, { method: 'DELETE' })
+        .catch((e) => { if (e instanceof RequestError && e.status === 404) return null; throw e; });
       setDeleting(null);
       onDeleted(file.displayFilename);
+      if (!answer) return tell({ tone: 'plain', what: `${file.displayFilename} was already deleted.`, why: 'It was removed somewhere else, for example in another tab.', without: 'You would keep seeing a file that is not there.' });
+      const { data } = answer;
       const clean = data.message === 'File deleted successfully';
       tell(clean
         ? { tone: 'good', what: `${file.displayFilename} is deleted. ${formatBytes(file.sizeBytes)} is free again on ${file.driveAccountEmail}.`, why: 'UCSS skips the Google bin, because files in the bin still use up space.', without: 'You would delete it, then wonder why the drive is still full.' }
@@ -183,7 +186,7 @@ export const FileManager: React.FC<FileManagerProps> = ({
         </div>
 
         {accounts.length > 0 && <div className="mt-4 flex flex-wrap items-center gap-3">
-          <div className="flex gap-1.5 overflow-x-auto max-w-full py-1 px-0.5 mr-auto" role="group" aria-label="Kind of file">
+          <div className="flex flex-wrap gap-1.5 max-w-full py-1 px-0.5 mr-auto" role="group" aria-label="Kind of file">
             {KINDS.map((k) => (
               <button key={k.label} aria-pressed={selectedMime === k.value} onClick={() => onMimeChange(k.value)}
                 className={`h-11 px-4 rounded-md font-bold text-[15px] whitespace-nowrap shrink-0 transition-colors ${selectedMime === k.value ? 'bg-ink text-white' : 'bg-white hover:bg-signal'}`}>{k.label}</button>
@@ -246,8 +249,8 @@ export const FileManager: React.FC<FileManagerProps> = ({
               const index = driveIndex(file.driveAccountId);
               return (
                 <li key={file.id} className="grid grid-cols-[auto_1fr] lg:grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 sm:gap-x-4 px-3 sm:px-4 py-2.5">
-                  <label className="relative cursor-pointer" title="Select">
-                  <input type="checkbox" className="absolute -top-1 -left-1 z-[1] h-5 w-5 accent-[#101b3a] cursor-pointer" checked={picked.includes(file.id)} aria-label={`Select ${file.displayFilename}`}
+                  <label className="flex items-center gap-2 cursor-pointer" title="Select">
+                  <input type="checkbox" className="h-5 w-5 shrink-0 accent-[#101b3a] cursor-pointer" checked={picked.includes(file.id)} aria-label={`Select ${file.displayFilename}`}
                     onChange={(e) => setPicked(e.target.checked ? [...picked, file.id] : picked.filter((id) => id !== file.id))} />
                   <span className="h-11 w-14 grid place-items-center border-2 border-ink rounded-sm" title={kind.label} style={{ color: kind.text, backgroundColor: kind.color, backgroundImage: 'repeating-linear-gradient(90deg,rgb(16 27 58/.16) 0 2px,transparent 2px 9px)' }}><kind.Icon className="h-5 w-5" /></span>
                   </label>

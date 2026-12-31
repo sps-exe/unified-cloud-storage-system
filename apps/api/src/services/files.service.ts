@@ -366,7 +366,7 @@ export class FilesService {
 
     logger.info({ fileId, userId, driveDeleted }, 'File deleted');
     return {
-      message: driveDeleted
+      message: driveDeleted === true
         ? 'File deleted successfully'
         : 'File removed from UCSS, but Google Drive could not be reached. Delete the leftover copy from the _UCSS_ROOT_ folder in that Drive account to free the space.',
     };

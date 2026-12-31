@@ -8,7 +8,7 @@
 // Uses prisma.$queryRaw for user queries and single-pass aggregated metrics.
 // =============================================================================
 
-import bcrypt from 'bcryptjs';
+import { hashPassword, passwordMatches } from '../lib/password.js';
 import jwt from 'jsonwebtoken';
 import { prisma } from '@ucss/database';
 import { env } from '../lib/env.js';
@@ -95,7 +95,7 @@ export class AuthService {
       throw new ConflictError('An account with this email address already exists');
     }
 
-    const passwordHash = await bcrypt.hash(input.password, SALT_ROUNDS);
+    const passwordHash = await hashPassword(input.password, SALT_ROUNDS);
     const displayName = input.displayName?.trim() || normalizedEmail.split('@')[0];
 
     // Raw SQL atomic insertion returning created user; the unique index settles concurrent signups.
@@ -166,7 +166,7 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password');
     }
 
-    const isMatch = await bcrypt.compare(password, user.password_hash);
+    const isMatch = await passwordMatches(password, user.password_hash);
     if (!isMatch) {
       logger.warn({ userId: user.id, email: normalizedEmail, ip: clientIp }, 'Login failed: invalid password');
       throw new UnauthorizedError('Invalid email or password');

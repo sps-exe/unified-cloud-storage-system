@@ -19,8 +19,8 @@ export function Sheet({ title, intro, onClose, children, width = 560, tone = 'bg
     window.addEventListener('popstate', back);
     return () => {
       window.removeEventListener('popstate', back);
-      // Closed by hand: take our history step away again, unless another window has just opened.
-      leaving = window.setTimeout(() => { if (history.state?.sheet) history.back(); });
+      // Closed by hand: take our history step away again, unless another window is open or has just opened.
+      leaving = window.setTimeout(() => { if (history.state?.sheet && !document.querySelector('dialog[open]')) history.back(); });
     };
   }, []);
   useEffect(() => {

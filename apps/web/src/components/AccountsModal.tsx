@@ -27,14 +27,16 @@ const STATUS: Record<string, string> = {
 export const AccountsModal: React.FC<AccountsModalProps> = ({ onClose, accounts, onRefresh, tell, isSample, onCreateAccount, config }) => {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState('');
   const [leaving, setLeaving] = useState<DriveAccountDetailDto | null>(null);
 
   const act = async (key: string, action: () => Promise<Story | void>) => {
     setBusy(key);
     setError(null);
+    setDone('');
     try {
       const story = await action();
-      if (story) tell(story);
+      if (story) { tell(story); setDone(story.what); } // said here too: the page behind cannot be seen
       onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That did not work');
@@ -80,6 +82,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({ onClose, accounts,
       : 'Every Google account you connect adds its free space to one pool.'}>
       <div className="space-y-4">
         {error && <Problem>{error}</Problem>}
+        {done && !error && <p role="status" className="note">{done}</p>}
         {needsSetup && (
           <div className="rounded-lg border-2 border-ink bg-sea-pale p-4 text-[15px] leading-relaxed">
             <h3 className="text-xl">One-time setup for the owner of this server</h3>
@@ -112,7 +115,7 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({ onClose, accounts,
                 <div className="w-4 shrink-0 border-r-2 border-ink" style={{ background: on ? hullColor(i) : '#8c98b5' }} />
                 <div className="grow min-w-0 p-3.5 sm:p-4">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                    <h3 className="text-xl truncate max-w-full" title={a.googleEmail}>{a.googleEmail}</h3>
+                    <h3 className="text-xl break-all max-w-full" title={a.googleEmail}>{a.googleEmail}</h3>
                     <span className={`text-sm font-bold ${on ? 'text-go' : 'text-crane-deep'}`}>{STATUS[a.status] ?? a.status}</span>
                   </div>
                   <div className="mt-2.5 h-4 flex border-2 border-ink bg-[#ffe08a]" aria-hidden>

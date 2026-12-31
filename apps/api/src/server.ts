@@ -2,6 +2,7 @@
 // UCSS API — HTTP Server Entry Point
 // =============================================================================
 
+import { hashPassword } from './lib/password.js';
 import { createApp } from './app.js';
 import { env } from './lib/env.js';
 import { logger } from './lib/logger.js';
@@ -20,6 +21,9 @@ async function main() {
     logger.fatal({ error }, '❌ Failed to connect to database. Exiting.');
     process.exit(1);
   }
+
+  // Fail the start, not the first sign-in, if the password thread cannot run: a deploy that cannot is never put live.
+  await hashPassword('warm-up', 4);
 
   // Spool files left behind by a crash/restart are unreachable; clear them.
   try {

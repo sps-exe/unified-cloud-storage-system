@@ -12,6 +12,7 @@
 
 import { Router, type Request, type Response, type NextFunction } from 'express';
 import multer from 'multer';
+import { uploadSlots } from '../middleware/upload-slots.js';
 import { z } from 'zod';
 import fs from 'node:fs';
 import { requireAuth, signFileToken, signShareToken, verifyShareToken, validateBody, validateQuery } from '../middleware/index.js';
@@ -85,7 +86,7 @@ const initiateUploadSchema = z.object({
 });
 
 const listFilesQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).optional().default(1),
+  page: z.coerce.number().int().min(1).max(1_000_000).optional().default(1),
   pageSize: z.coerce.number().int().min(1).max(100).optional().default(20),
   search: nameSchema.optional(),
   mimeType: nameSchema.optional(),
@@ -152,7 +153,7 @@ const requireDrive = (req: Request, _res: Response, next: NextFunction) => {
   AllocationService.requireDrive(req.user!.id).then(() => next(), next);
 };
 
-filesRouter.post('/upload', requireAuth, requireDrive, handleMultipart, async (req: Request, res: Response, next: NextFunction) => {
+filesRouter.post('/upload', requireAuth, uploadSlots, requireDrive, handleMultipart, async (req: Request, res: Response, next: NextFunction) => {
   const file = req.file;
   try {
     if (!file) throw new ValidationError('Missing file payload in "file" form field');
@@ -179,6 +180,8 @@ filesRouter.post('/upload', requireAuth, requireDrive, handleMultipart, async (r
 
     res.status(201).json({ ok: true, data: await FilesService.getFile(userId, newFileId) });
   } catch (err) {
+    // Refused before it was stored: give the reserved space back now, not when the repair job runs.
+    await UploadService.cancelReservation(req.user!.id, req.body?.fileId, 'Upload was refused').catch(() => undefined);
     next(err instanceof z.ZodError ? new ValidationError(err.issues[0]?.message ?? 'Invalid upload form') : err);
   } finally {
     if (file) fs.rm(file.path, { force: true }, () => undefined);

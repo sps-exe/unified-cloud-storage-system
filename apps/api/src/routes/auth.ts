@@ -6,11 +6,15 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod';
 import { AuthService } from '../services/auth.service.js';
 import { requireAuth, validateBody } from '../middleware/index.js';
+import { atOnce } from '../middleware/at-once.js';
 import { env } from '../lib/env.js';
 import { UnauthorizedError } from '../lib/errors.js';
 import type { ApiResponse } from '@ucss/shared';
 
 export const authRouter = Router();
+
+// Each one costs real processor time: turn a crowd away early instead of making everyone wait minutes.
+const hashing = atOnce(40);
 
 // ─── Validation Schemas ───────────────────────────────────────────────────────
 
@@ -66,6 +70,7 @@ function clearRefreshCookie(res: Response): void {
 // ─── POST /api/auth/register ──────────────────────────────────────────────────
 authRouter.post(
   '/register',
+  hashing,
   validateBody(registerSchema),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -95,6 +100,7 @@ authRouter.post(
 // ─── POST /api/auth/login ─────────────────────────────────────────────────────
 authRouter.post(
   '/login',
+  hashing,
   validateBody(loginSchema),
   async (req: Request, res: Response, next: NextFunction) => {
     try {

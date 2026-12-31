@@ -54,7 +54,8 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
     // Say so when a choice would leave no copy at all.
     const gone = new Set(chosen.filter((f) => f.copy && all.filter((o) => o.copy === f.copy).every((o) => picked.has(key(o)))).map((f) => f.copy)).size;
     const warning = (gone > 0 ? ` This includes EVERY copy of ${plural(gone, 'file')}.` : '') + (chosen.some((f) => f.added) ? ' Ones added through UCSS also leave “Your files”.' : '');
-    if (!window.confirm(`Move ${plural(chosen.length, 'file')} to Trash?${warning}${isSample ? '' : ' You can restore them in Google Drive for 30 days.'}`)) return;
+    const names = chosen.slice(0, 8).map((f) => f.name).join('\n') + (chosen.length > 8 ? `\nand ${chosen.length - 8} more` : ''); // a search can hide ticked files
+    if (!window.confirm(`Move ${plural(chosen.length, 'file')} to Trash?\n\n${names}\n\n${warning}${isSample ? '' : ' You can restore them in Google Drive for 30 days.'}`)) return;
     setBusy(true); setError(''); setDone('');
     let moved = 0;
     let lastProblem = '';

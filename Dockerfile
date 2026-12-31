@@ -29,11 +29,11 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 RUN apk add --no-cache openssl ca-certificates tzdata wget
 
-# The API is a single esbuild bundle; only Prisma (native engines) is installed separately.
+# The API is a single esbuild bundle; only Prisma (native engines) and bcryptjs (loaded by the password thread) are installed separately.
 # Keep PRISMA_VERSION in step with packages/database/package.json.
 ARG PRISMA_VERSION=6.19.3
 COPY packages/database/prisma ./prisma
-RUN echo "{\"name\":\"ucss-runtime\",\"private\":true,\"type\":\"module\",\"dependencies\":{\"@prisma/client\":\"${PRISMA_VERSION}\",\"prisma\":\"${PRISMA_VERSION}\"}}" > package.json \
+RUN echo "{\"name\":\"ucss-runtime\",\"private\":true,\"type\":\"module\",\"dependencies\":{\"@prisma/client\":\"${PRISMA_VERSION}\",\"prisma\":\"${PRISMA_VERSION}\",\"bcryptjs\":\"2.4.3\"}}" > package.json \
  && npm install --omit=dev --no-audit --no-fund \
  && node_modules/.bin/prisma generate --schema=prisma/schema.prisma
 

@@ -86,9 +86,9 @@ export const UploadModal: React.FC<UploadModalProps> = ({ onClose, accounts, ini
                 return (
                   <li key={i} className="flex items-center gap-3 pl-3 pr-1 min-h-[48px]">
                     <span className="h-7 w-9 grid place-items-center border-2 border-ink rounded-sm shrink-0" style={{ background: kind.color }}><kind.Icon className="h-4 w-4" /></span>
-                    <span className="grow min-w-0 text-[15px] truncate" title={q.relativePath}>{q.relativePath}</span>
+                    <span className="grow min-w-0 text-[15px] line-clamp-2 break-all" title={q.relativePath}>{q.relativePath}</span>
                     <span className="text-sm text-ink-soft tabular-nums whitespace-nowrap">{formatBytes(q.file.size)}</span>
-                    <button type="button" className="icon-btn" aria-label={`Leave out ${q.file.name}`} onClick={() => { const rest = queue.filter((_, n) => n !== i); setQueue(rest); setDisplayName(rest.length === 1 ? rest[0]!.relativePath : ''); }}><X className="h-4 w-4" /></button>
+                    <button type="button" className="icon-btn shrink-0" aria-label={`Leave out ${q.file.name}`} onClick={() => { const rest = queue.filter((_, n) => n !== i); setQueue(rest); setDisplayName(rest.length === 1 ? rest[0]!.relativePath : ''); }}><X className="h-4 w-4" /></button>
                   </li>
                 );
               })}

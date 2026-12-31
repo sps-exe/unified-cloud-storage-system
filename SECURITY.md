@@ -43,7 +43,9 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
 - File contents are served with `Content-Security-Policy: sandbox` and `nosniff`, so an uploaded web page opened by its link cannot use the viewer's login.
 
 ### 6. Limits against flooding
-- Sign-in: 30 tries per 15 minutes per visitor. Mounted drive: 60 wrong passwords per 15 minutes. Set `TRUST_PROXY` to the real number of proxies, or the limits count the proxy instead of the visitor.
+- Sign-in: 30 wrong tries per 15 minutes per visitor. Mounted drive: 300 wrong passwords per 15 minutes.
+- At one moment: 40 sign-ins, 20 uploads (6 per person) and 20 folder listings. More get "busy, try again".
+- Failed uploads are forgotten after a day, log lines after 90 days. Set `TRUST_PROXY` to the real number of proxies, or the limits count the proxy instead of the visitor.
 - No upload is accepted before a drive is connected, and an upload form may carry only a few small fields.
 
 ### 7. Sample mode

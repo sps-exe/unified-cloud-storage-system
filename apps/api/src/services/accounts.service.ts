@@ -395,7 +395,7 @@ export class AccountsService {
     `;
 
     // Cancel the key at Google and erase it. Pretend drives keep theirs, so "Connect again" still works in the sample.
-    if (!isSampleEmail(account.google_email) && account.encrypted_refresh_token) {
+    if (!isSampleEmail(account.google_email) && !account.google_email.endsWith('@pretend.drive') && account.encrypted_refresh_token) {
       // Cancelling ends every grant this Google account gave UCSS, so leave it if another login still uses it.
       const others = await prisma.driveAccount.count({ where: { googleAccountId: account.google_account_id, id: { not: accountId }, status: 'ACTIVE' } });
       if (others === 0) await GoogleDriveService.revokeAccess(account.encrypted_refresh_token);

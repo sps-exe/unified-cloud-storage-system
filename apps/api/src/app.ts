@@ -105,10 +105,12 @@ export function createApp() {
       message: { ok: false, error: { code: 'RATE_LIMIT_EXCEEDED', message: 'Too many requests' } },
     });
 
-    // Auth endpoints — brute force protection in production
-    const authLimiter = rateLimit({
+    // Auth endpoints — brute force protection in production. One counter each, and only failed sign-ins
+    // count, so a classroom behind one address does not lock itself out.
+    const authLimiter = (skipSuccessfulRequests = false) => rateLimit({
       windowMs: 15 * 60 * 1000,
       max: env.NODE_ENV === 'production' ? 30 : 500,
+      skipSuccessfulRequests,
       standardHeaders: true,
       legacyHeaders: false,
       skip: (req) => env.NODE_ENV !== 'production' && isLocalhost(req.ip),
@@ -119,7 +121,7 @@ export function createApp() {
     // Explorer constantly get 404s for files they probe, and a 401 for their first request without credentials.
     const webdavLimiter = rateLimit({
       windowMs: 15 * 60 * 1000,
-      max: env.NODE_ENV === 'production' ? 60 : 1000,
+      max: env.NODE_ENV === 'production' ? 300 : 1000, // requests still running count too, and Finder sends many at once
       skipSuccessfulRequests: true,
       requestWasSuccessful: (req, res) => res.statusCode !== 401 || !req.headers.authorization,
       standardHeaders: true,
@@ -129,9 +131,9 @@ export function createApp() {
 
     app.use('/webdav', webdavLimiter);
     app.use('/api', apiLimiter);
-    app.use('/api/auth/login', authLimiter);
-    app.use('/api/auth/register', authLimiter);
-    app.post('/api/sample', authLimiter);
+    app.use('/api/auth/login', authLimiter(true));
+    app.use('/api/auth/register', authLimiter());
+    app.post('/api/sample', authLimiter());
   }
 
   // ─── Request Logging ──────────────────────────────────────────────────────────

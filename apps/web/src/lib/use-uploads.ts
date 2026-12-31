@@ -28,8 +28,10 @@ export interface UploadState {
   /** 0 to 1 while the file travels to UCSS; 1 while UCSS hands it to the drive. */
   fraction: number;
   failures: Failure[];
+  /** How many of them are left over from an earlier batch. */
+  earlier: number;
 }
-const IDLE: UploadState = { running: false, total: 0, finished: 0, name: '', fraction: 0, failures: [] };
+const IDLE: UploadState = { running: false, total: 0, finished: 0, name: '', fraction: 0, failures: [], earlier: 0 };
 
 const short = (email: string) => email.split('@')[0]!;
 export const driveNames = (list: string[]) => (list.length < 2 ? list.join('') : `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`);
@@ -45,6 +47,7 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
   const stories = useRef(new Map<number, Story>());
   const queue = useRef<UploadItem[]>([]);
   const running = useRef(false);
+  const unsaved = useRef<Failure[]>([]); // kept until retried or hidden, so a later upload cannot wipe the notice
   const skipped = useRef<UploadItem[]>([]); // queued when Stop was pressed
   const abort = useRef(new AbortController());
   const nextJob = useRef(1);
@@ -149,8 +152,8 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
     running.current = true;
     justAsked.current = true;
     abort.current = new AbortController();
-    setState({ ...IDLE, running: true, total: items.length });
-    const failures: Failure[] = [];
+    const failures: Failure[] = [...unsaved.current];
+    setState({ ...IDLE, running: true, total: items.length, failures: [...failures], earlier: failures.length });
     let finished = 0;
     while (queue.current.length > 0 || skipped.current.length > 0) {
       failures.push(...skipped.current.splice(0).map((item) => ({ item, message: 'Not sent, because you stopped.' })));
@@ -168,6 +171,7 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
       if (finished % 10 === 0 || queue.current.length === 0) onChange();
     }
     running.current = false;
+    unsaved.current = failures;
     patch({ running: false, finished, failures: [...failures] });
     onChange();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -178,10 +182,10 @@ export function useUploads({ getAccounts, onChange, tell, maxUploadBytes }: {
     job,
     start,
     stop: () => { skipped.current.push(...queue.current.splice(0)); abort.current.abort(); },
-    dismiss: () => setState(IDLE),
+    dismiss: () => { unsaved.current = []; setState(IDLE); },
     // A deleted file must not stay named under the ships.
     forget: (filename: string) => setJob((j) => (j && j.stage !== 'moving' && j.name === filename.split('/').pop() ? null : j)),
-    retry: () => { const again = state.failures.map((f) => f.item); setState(IDLE); void start(again); },
+    retry: () => { const again = state.failures.map((f) => f.item); unsaved.current = []; setState(IDLE); void start(again); },
     storyOf: (jobId: number) => stories.current.get(jobId),
   };
 }

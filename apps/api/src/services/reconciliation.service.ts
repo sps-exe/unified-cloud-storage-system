@@ -396,6 +396,7 @@ export class ReconciliationService {
     pendingThresholdMinutes?: number;
     userId?: string;
   }): Promise<ReconciliationReport> {
+    await this.forgetOld();
     const stuck = await this.reconcileStuckUploads(options);
     const reservations = await this.reconcileOrphanedReservations(options?.userId ?? null);
     const quotasCount = await this.syncAllAccountQuotas(options?.userId ?? null);
@@ -406,6 +407,12 @@ export class ReconciliationService {
       reservationsCorrected: reservations,
       quotasSyncedCount: quotasCount,
     };
+  }
+
+  /** Cancelled and failed uploads, and old log lines, would slowly fill a small database. */
+  static async forgetOld(): Promise<void> {
+    await prisma.$executeRaw`DELETE FROM files WHERE upload_status = 'FAILED'::"UploadStatus" AND updated_at < NOW() - INTERVAL '1 day'`;
+    await prisma.$executeRaw`DELETE FROM audit_logs WHERE created_at < NOW() - INTERVAL '90 days'`;
   }
 
   /**
