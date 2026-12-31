@@ -49,7 +49,8 @@ export const AccountsModal: React.FC<AccountsModalProps> = ({ onClose, accounts,
       await api.request('/api/sample/drives', { method: 'POST' });
       return { tone: 'good', what: 'An empty pretend drive joined the pool.', why: 'Every drive you add gives all of its free space to the same pool. An empty one has the most room, so it gets the next files.', without: 'More space would mean one more account to open and search by hand.' };
     }
-    const { data } = await api.request<{ url: string }>(`/api/oauth/google/connect${again ? `?email=${encodeURIComponent(again.googleEmail)}${again.fullAccess ? '&full=1' : ''}` : ''}`);
+    sessionStorage.removeItem('ucss_pick_for'); // left over if a file window was abandoned
+    const { data } = await api.request<{ url: string }>(`/api/oauth/google/connect${again ? `?email=${encodeURIComponent(again.googleEmail)}` : ''}`);
     window.location.href = data.url;
   });
   const sync = (a: DriveAccountDetailDto) => act(a.id, async () => {

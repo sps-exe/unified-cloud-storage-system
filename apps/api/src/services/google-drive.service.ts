@@ -5,7 +5,8 @@
 // Powered by modular @googleapis/drive and google-auth-library (boots in ~50ms).
 // 
 // SECURITY PRINCIPLES:
-//   - Scope: 'drive.file' (only what UCSS creates). Full 'drive' is asked for per account, only to list and bin older files.
+//   - Scope: 'drive.file' only: what UCSS creates, plus older files the person picks in Google's own window.
+//     Full 'drive' is no longer asked for (Google caps unreviewed apps at 100 such users). Old grants still work.
 //   - Refresh tokens are encrypted with AES-256-GCM before database insertion.
 //   - State parameter is encrypted and carries a nonce that must match a cookie in the browser that started
 //     the connection, so nobody can be tricked into adding their Drive to someone else's pool.
@@ -131,18 +132,24 @@ export class GoogleDriveService {
   /**
    * Generates the Google authorization URL for connecting a Drive account.
    */
-  static getAuthorizationUrl(userId: string, nonce: string, options: { full?: boolean; email?: string } = {}): string {
+  static getAuthorizationUrl(userId: string, nonce: string, options: { pick?: boolean; email?: string } = {}): string {
     const oauth2Client = this.getOAuth2Client();
     const state = this.generateState(userId, nonce);
 
-    return oauth2Client.generateAuthUrl({
+    const url = new URL(oauth2Client.generateAuthUrl({
       access_type: 'offline', // CRITICAL: required to receive a refresh_token
       prompt: 'consent',     // CRITICAL: forces Google to issue a refresh_token even if previously granted
-      scope: options.full ? [...DRIVE_SCOPES, FULL_SCOPE] : DRIVE_SCOPES,
+      // Google only shows its file window when drive.file is the sole permission asked for.
+      scope: options.pick ? [FILE_SCOPE] : DRIVE_SCOPES,
       login_hint: options.email,
       state,
       include_granted_scopes: false,
-    });
+    }));
+    if (options.pick) {
+      url.searchParams.set('trigger_onepick', 'true');
+      url.searchParams.set('allow_multiple', 'true');
+    }
+    return url.toString();
   }
 
   /**

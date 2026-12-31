@@ -37,11 +37,11 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
   const chosen = all.filter((f) => picked.has(key(f)));
   const size = (files: DriveFile[]) => files.reduce((sum, f) => sum + f.bytes, 0);
 
-  const allow = async (email: string) => {
+  const pickOld = async (email: string) => {
     setError('');
     try {
-      sessionStorage.setItem('ucss_full_for', email); // checked when Google sends us back
-      const res = await api.request<{ url: string }>(`/api/oauth/google/connect?full=1&email=${encodeURIComponent(email)}`);
+      sessionStorage.setItem('ucss_pick_for', email); // checked when Google sends us back
+      const res = await api.request<{ url: string }>(`/api/oauth/google/connect?pick=1&email=${encodeURIComponent(email)}`);
       window.location.href = res.data.url;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Google could not be opened');
@@ -81,11 +81,11 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
         {data?.problems.map((p) => <p key={p} className="note break-words">{p}</p>)}
         {data && data.locked.length > 0 && (
           <div className="bg-white rounded-lg border-2 border-ink p-4 space-y-2">
-            <p className="text-[15px]">UCSS can only see its own uploads in {data.locked.length === 1 ? 'this drive' : 'these drives'}. To list older files, Google has to allow access to the whole Drive. It will warn that the app is not verified: press Advanced, then continue.</p>
+            <p className="text-[15px]">UCSS sees its own uploads in {data.locked.length === 1 ? 'this drive' : 'these drives'}. To check older files too, pick them in Google’s file window. UCSS can reach only the ones you pick.</p>
             {data.locked.map((email) => (
               <div key={email} className="flex flex-wrap items-center gap-3">
                 <span className="font-bold break-all">{email}</span>
-                <button className="btn btn-ink" onClick={() => allow(email)}>Show my old files</button>
+                <button className="btn btn-ink" onClick={() => pickOld(email)}>Pick old files</button>
               </div>
             ))}
           </div>

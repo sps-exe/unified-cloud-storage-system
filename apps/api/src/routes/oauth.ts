@@ -35,7 +35,7 @@ oauthRouter.get(
     const userId = req.user!.id;
     const nonce = crypto.randomBytes(16).toString('hex');
     const email = typeof req.query['email'] === 'string' ? req.query['email'].slice(0, 255) : undefined;
-    const url = GoogleDriveService.getAuthorizationUrl(userId, nonce, { full: req.query['full'] === '1', email });
+    const url = GoogleDriveService.getAuthorizationUrl(userId, nonce, { pick: req.query['pick'] === '1', email });
     res.cookie(NONCE_COOKIE, nonce, { ...nonceCookie, maxAge: 10 * 60 * 1000 });
 
     const response: ApiResponse<{ url: string; authUrl: string }> = {

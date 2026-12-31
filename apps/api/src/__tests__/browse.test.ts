@@ -18,12 +18,13 @@ const signUp = async (name: string) => {
 };
 
 describe('old files in a drive', () => {
-  it('asks Google for the whole Drive only when asked to', () => {
+  it('never asks Google for the whole Drive, and opens its file window only to pick old files', () => {
     Object.assign(env, { googleConfigured: true, GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID || 'id', GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET || 'secret' });
-    const scopes = (full: boolean) => new URL(GoogleDriveService.getAuthorizationUrl('u', 'n', { full, email: 'a@gmail.com' })).searchParams.get('scope')!.split(' ');
-    expect(scopes(false)).toContain('https://www.googleapis.com/auth/drive.file');
-    expect(scopes(false)).not.toContain('https://www.googleapis.com/auth/drive');
-    expect(scopes(true)).toContain('https://www.googleapis.com/auth/drive');
+    const ask = (pick: boolean) => new URL(GoogleDriveService.getAuthorizationUrl('u', 'n', { pick, email: 'a@gmail.com' })).searchParams;
+    for (const pick of [false, true]) expect(ask(pick).get('scope')!.split(' ')).not.toContain('https://www.googleapis.com/auth/drive');
+    expect(ask(true).get('scope')).toBe('https://www.googleapis.com/auth/drive.file');
+    expect([ask(true).get('trigger_onepick'), ask(true).get('allow_multiple')]).toEqual(['true', 'true']);
+    expect(ask(false).has('trigger_onepick')).toBe(false);
   });
 
   it('lists only unlocked drives, marks spare copies, bins only your own, and forgets the key on disconnect', async () => {

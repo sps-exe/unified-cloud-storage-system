@@ -21,7 +21,7 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
 
 ### 2. OAuth 2.0 Scope
 - Connecting asks only for `drive.file`: the files UCSS itself creates.
-- Full `drive` access is asked for one account at a time, when the person presses **Show my old files**. It is needed to list what was already there and move chosen files to Trash (never permanent delete). For those accounts, a stolen database plus encryption key would reach the whole Drive.
+- Older files are reached only if the person picks them in Google's own window (**Pick old files**). They can be moved to Trash, never permanently deleted. Full `drive` access is not asked for, so a stolen key cannot reach the rest of a Drive.
 - Disconnecting revokes the grant at Google and erases the stored token.
 
 ### 3. Google connection tied to one browser

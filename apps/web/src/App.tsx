@@ -141,6 +141,7 @@ function DashboardApp() {
     } else if (connectError) {
       toast.error(CONNECT_ERRORS[connectError] ?? CONNECT_ERRORS.failed!);
     }
+    if (connectError) sessionStorage.removeItem('ucss_pick_for');
     if (params.has('connected') || connectError) window.history.replaceState({}, '', window.location.pathname);
 
     const signedOut = () => { setSession('out'); toast.info('You were signed out. Sign in again to go on.'); };
@@ -163,12 +164,15 @@ function DashboardApp() {
   useEffect(() => {
     const drive = accounts?.find((a) => a.googleEmail === connected.current);
     if (!drive) return;
-    const wanted = sessionStorage.getItem('ucss_full_for');
-    sessionStorage.removeItem('ucss_full_for');
-    // Picking another Google account, or leaving the box unticked, must not look like success.
-    if (wanted && (wanted !== drive.googleEmail || !drive.fullAccess)) {
-      toast.error(`Old files of ${wanted} are still hidden. Press “Show my old files” again, pick that account and tick the Drive box.`);
+    const wanted = sessionStorage.getItem('ucss_pick_for');
+    sessionStorage.removeItem('ucss_pick_for');
+    if (wanted === drive.googleEmail) {
+      toast.success(`The files you picked from ${wanted} are under “Already in your drives”.`);
+      connected.current = null;
+      return;
     }
+    // Choosing another Google account must not look like success.
+    if (wanted) toast.error(`You signed in with another account, so ${wanted} is unchanged. Press “Pick old files” and choose ${wanted}.`);
     setStory({ tone: 'good', what: `${connected.current} joined the pool.`, why: 'Its free space now counts for every file you add. To see what was already in it, look under “Already in your drives”.', without: 'You would sign in to this account separately to use its space.' });
     connected.current = null;
   }, [accounts]);
