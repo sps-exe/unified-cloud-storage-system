@@ -22,7 +22,7 @@ export const sampleEmailPattern = `%${SAMPLE_DOMAIN}`;
 /** Biggest single upload in sample mode, so visitors cannot fill the server's disk. */
 export const SAMPLE_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
-interface StoredFile { size: number; tag?: string }
+interface StoredFile { size: number; tag?: string; name?: string; md5?: string; trashed?: boolean }
 interface OldFile { name: string; size: number; md5: string }
 interface SampleDrive { limit: number; otherUsed: number; plugged: boolean; files: Map<string, StoredFile>; old: Map<string, OldFile> }
 
@@ -83,12 +83,13 @@ export function sampleDriveClient(token: string): drive_v3.Drive | undefined {
       list: async ({ q }: { q: string }) => {
         const d = open();
         if (q.includes("'me' in owners")) {
-          return { data: { files: [...d.old].map(([fileId, f]) => ({ id: fileId, name: f.name, quotaBytesUsed: String(f.size), md5Checksum: f.md5 })) } };
+          const all = [...d.old, ...[...d.files].filter(([, f]) => !f.trashed)];
+          return { data: { files: all.map(([fileId, f]) => ({ id: fileId, name: f.name, quotaBytesUsed: String(f.size), md5Checksum: f.md5 })) } };
         }
         const tag = /value='([^']+)'/.exec(q)?.[1];
         return { data: { files: tag ? [...d.files].filter(([, f]) => f.tag === tag).map(([fileId]) => ({ id: fileId })) : [{ id: 'root' }] } };
       },
-      create: async ({ requestBody, media }: { requestBody: { appProperties?: { ucssUploadId?: string } }; media: { body: Readable } }) => {
+      create: async ({ requestBody, media }: { requestBody: { name?: string; appProperties?: { ucssUploadId?: string } }; media: { body: Readable } }) => {
         const d = open();
         const fileId = crypto.randomUUID();
         const target = path.join(dirOf(id), fileId);
@@ -98,7 +99,8 @@ export function sampleDriveClient(token: string): drive_v3.Drive | undefined {
           fs.rmSync(target, { force: true });
           throw httpError(403, "The user's Drive storage quota has been exceeded.");
         }
-        d.files.set(fileId, { size, tag: requestBody.appProperties?.ucssUploadId });
+        const md5 = crypto.createHash('md5').update(fs.readFileSync(target)).digest('hex');
+        d.files.set(fileId, { size, tag: requestBody.appProperties?.ucssUploadId, name: requestBody.name, md5 });
         return { data: { id: fileId } };
       },
       get: async ({ fileId }: { fileId: string }, options: { headers?: Record<string, string> }) => {
@@ -110,7 +112,8 @@ export function sampleDriveClient(token: string): drive_v3.Drive | undefined {
         const d = open();
         // Binning a file that was already there: like Google, the space comes back only when Trash is emptied.
         if (requestBody?.trashed && d.old.delete(fileId)) return { data: { id: fileId } };
-        stored(d, fileId);
+        const file = stored(d, fileId);
+        if (requestBody?.trashed) file.trashed = true;
         return { data: { id: fileId } };
       },
       delete: async ({ fileId }: { fileId: string }) => {

@@ -40,13 +40,16 @@ describe('old files in a drive', () => {
     vi.spyOn(GoogleDriveService, 'getAuthenticatedClient').mockReturnValue({ files: { list, update } } as never);
 
     const { data: got } = (await request(app).get('/api/accounts/files').set(me.auth).expect(200)).body;
-    expect(list).toHaveBeenCalledTimes(2); // both pages, and the locked drive is never read
+    expect(list).toHaveBeenCalledTimes(4); // both pages of both drives: a locked one still shows UCSS uploads
     expect(got.locked).toEqual(['locked@gmail.com']);
-    expect(got.files.map((f: { id: string; extra: boolean }) => [f.id, f.extra])).toEqual([['old', false], ['new', true], ['doc', false]]);
+    expect(got.files.filter((f: { accountId: string }) => f.accountId === account.id).map((f: { id: string }) => f.id).sort()).toEqual(['doc', `mine-${stamp}`, 'new', 'old'].sort());
 
     await request(app).post(`/api/accounts/${account.id}/trash`).set(other.auth).send({ fileId: 'old' }).expect(404);
-    await request(app).post(`/api/accounts/${account.id}/trash`).set(me.auth).send({ fileId: `mine-${stamp}` }).expect(409);
     expect(update).not.toHaveBeenCalled();
+    // Binning a UCSS upload takes it off the main list too.
+    await request(app).post(`/api/accounts/${account.id}/trash`).set(me.auth).send({ fileId: `mine-${stamp}` }).expect(200);
+    expect((await prisma.file.findFirst({ where: { driveFileId: `mine-${stamp}` } }))!.isDeleted).toBe(true);
+    await prisma.file.updateMany({ where: { driveFileId: `mine-${stamp}` }, data: { isDeleted: false } });
     await request(app).post(`/api/accounts/${account.id}/trash`).set(me.auth).send({ fileId: 'new' }).expect(200);
     expect(update).toHaveBeenCalledWith({ fileId: 'new', requestBody: { trashed: true } });
 
@@ -85,6 +88,10 @@ describe('old files in a drive', () => {
     const after = await read();
     expect(after.files).toHaveLength(before.files.length - 3);
     expect(after.files.some((f: { copy: string | null }) => f.copy)).toBe(false);
+    // The same file added twice through UCSS shows up as a spare copy too.
+    for (const n of [1, 2]) await request(app).post('/api/files/upload').set(auth).attach('file', Buffer.from('same bytes twice'), `cert${n}.txt`).expect(201);
+    const twice = (await read()).files.filter((f: { added: boolean }) => f.added);
+    expect(twice.map((f: { extra: boolean }) => f.extra).sort()).toEqual([false, true]);
     await request(app).delete('/api/sample').set(auth).expect(200);
   });
 });

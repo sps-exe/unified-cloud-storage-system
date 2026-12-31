@@ -338,7 +338,7 @@ function DashboardApp() {
           selectedMime={selectedMime} onMimeChange={(val) => { setSelectedMime(val); setPage(1); }}
           sortBy={sortBy} sortOrder={sortOrder} onSortChange={(sb, so) => { setSortBy(sb); setSortOrder(so); setPage(1); }}
           page={page} onPageChange={setPage} onOpenUpload={() => setUploadFiles([])} onRefresh={refreshAll} tell={setStory} isLoading={isLoadingFiles} />
-        {active > 0 && <DriveFiles drives={accounts!.filter((a) => a.status === 'ACTIVE').map((a) => `${a.id}:${a.fullAccess}`).join()} isSample={isSample} onChanged={refreshAll} />}
+        {active > 0 && <DriveFiles drives={accounts!.filter((a) => a.status === 'ACTIVE').map((a) => `${a.id}:${a.fullAccess}:${a.fileCount}`).join()} isSample={isSample} onChanged={refreshAll} />}
       </main>
       <footer className="bg-ink text-white px-4 sm:px-6 py-6 text-[15px]">Your files stay in your own Google Drives. UCSS keeps only the list.</footer>
 

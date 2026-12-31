@@ -1,29 +1,36 @@
-// Files people already had in their drives: list them, point out duplicates, and move chosen ones to Trash.
+// What is in the drives, whether UCSS put it there or not: list it, point out duplicates, move chosen ones to Trash.
 import { prisma } from '@ucss/database';
 import { AppError, NotFoundError } from '../lib/errors.js';
 import { AccountsService } from './accounts.service.js';
 import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.js';
 
-interface Found { id: string; accountId: string; email: string; name: string; bytes: number; modified: string | null; link: string | null; copy: string | null; extra: boolean }
+interface Found { id: string; accountId: string; email: string; name: string; bytes: number; modified: string | null; link: string | null; copy: string | null; extra: boolean; added: boolean }
 
 export class DriveBrowseService {
   private static drives(userId: string) {
     return prisma.driveAccount.findMany({ where: { userId, status: 'ACTIVE' }, orderBy: { connectedAt: 'asc' } });
   }
 
+  /** UCSS records for files in these Google accounts, from every login that connected them. */
+  private static async records(googleAccountIds: string[]) {
+    const rows = await prisma.file.findMany({
+      where: { driveAccount: { googleAccountId: { in: googleAccountIds } }, isDeleted: false, driveFileId: { not: null } },
+      select: { id: true, userId: true, driveFileId: true, displayFilename: true },
+    });
+    return new Map(rows.map((r) => [r.driveFileId!, r]));
+  }
+
   static async list(userId: string) {
     const accounts = await this.drives(userId);
-    // Files UCSS uploaded are managed in the main list; binning them here would leave its records wrong.
-    // Matched by Google account, not UCSS login: a second login on the same Gmail must not bin the first one's uploads.
-    const managed = new Set(
-      (await prisma.file.findMany({ where: { driveAccount: { googleAccountId: { in: accounts.map((a) => a.googleAccountId) } }, isDeleted: false, driveFileId: { not: null } }, select: { driveFileId: true } })).map((f) => f.driveFileId),
-    );
-    const read = await Promise.all(accounts.filter((a) => a.fullAccess).map(async (a) => {
+    const records = await this.records(accounts.map((a) => a.googleAccountId));
+    // Without full access Google only shows what UCSS itself uploaded, so every drive can be read.
+    const read = await Promise.all(accounts.map(async (a) => {
       try {
         const files: Found[] = (await GoogleDriveService.listOwnFiles(a.encryptedRefreshToken))
-          .filter((f) => !managed.has(f.id!))
+          // Another login's uploads stay out of sight: they are not this person's to bin.
+          .filter((f) => (records.get(f.id!)?.userId ?? userId) === userId)
           .map((f) => ({
-            id: f.id!, accountId: a.id, email: a.googleEmail, name: f.name ?? 'Untitled', bytes: Number(f.quotaBytesUsed ?? 0),
+            id: f.id!, accountId: a.id, email: a.googleEmail, name: records.get(f.id!)?.displayFilename ?? f.name ?? 'Untitled', added: records.has(f.id!), bytes: Number(f.quotaBytesUsed ?? 0),
             modified: f.modifiedTime ?? null, link: f.webViewLink ?? null,
             // Same fingerprint means same contents. Google Docs have none, so they are never called copies.
             copy: f.md5Checksum && Number(f.quotaBytesUsed) > 0 ? f.md5Checksum : null, extra: false,
@@ -54,14 +61,15 @@ export class DriveBrowseService {
     const account = (await this.drives(userId)).find((a) => a.id === accountId);
     if (!account) throw new NotFoundError('Drive account');
     if (!fileId) throw new NotFoundError('File');
-    if (!account.fullAccess) throw new AppError(409, 'ACCESS_NEEDED', 'Press “Show my old files” for this drive first.');
-    const managed = await prisma.file.findFirst({ where: { driveAccount: { googleAccountId: account.googleAccountId }, driveFileId: fileId, isDeleted: false } });
-    if (managed) throw new AppError(409, 'MANAGED_FILE', 'UCSS uploaded this file. Delete it from your main file list.');
+    const record = (await this.records([account.googleAccountId])).get(fileId);
+    if (record && record.userId !== userId) throw new AppError(409, 'MANAGED_FILE', 'Another UCSS login uploaded this file.');
     try {
       await GoogleDriveService.trashFile(account.encryptedRefreshToken, fileId);
     } catch (error) {
       if (isTokenRevokedError(error)) await AccountsService.markTokenExpired(userId, accountId);
       throw error;
     }
+    // It was added through UCSS: take it off "Your files" too.
+    if (record) await prisma.file.update({ where: { id: record.id }, data: { isDeleted: true, deletedAt: new Date() } });
   }
 }
