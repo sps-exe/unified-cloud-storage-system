@@ -4,7 +4,7 @@ import { AppError, NotFoundError } from '../lib/errors.js';
 import { AccountsService } from './accounts.service.js';
 import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.js';
 
-interface Found { id: string; accountId: string; email: string; name: string; bytes: number; modified: string | null; link: string | null; copy: string | null; extra: boolean; added: boolean }
+interface Found { id: string; accountId: string; email: string; name: string; bytes: number; modified: string | null; link: string | null; copy: string | null; extra: boolean; added: boolean; theirs: boolean }
 
 export class DriveBrowseService {
   private static drives(userId: string) {
@@ -26,14 +26,16 @@ export class DriveBrowseService {
     // Without full access Google only shows what UCSS itself uploaded, so every drive can be read.
     const read = await Promise.all(accounts.map(async (a) => {
       try {
-        const files: Found[] = (await GoogleDriveService.listOwnFiles(a.encryptedRefreshToken))
+        const files: Found[] = (await GoogleDriveService.listOwnFiles(a.encryptedRefreshToken, a.fullAccess))
           // Another login's uploads stay out of sight: they are not this person's to bin.
           .filter((f) => (records.get(f.id!)?.userId ?? userId) === userId)
           .map((f) => ({
             id: f.id!, accountId: a.id, email: a.googleEmail, name: records.get(f.id!)?.displayFilename ?? f.name ?? 'Untitled', added: records.has(f.id!), bytes: Number(f.quotaBytesUsed ?? 0),
             modified: f.modifiedTime ?? null, link: f.webViewLink ?? null,
+            // Someone else's file takes none of this person's space and is not theirs to bin.
+            theirs: f.ownedByMe === false,
             // Same fingerprint means same contents. Google Docs have none, so they are never called copies.
-            copy: f.md5Checksum && Number(f.quotaBytesUsed) > 0 ? f.md5Checksum : null, extra: false,
+            copy: f.ownedByMe !== false && f.md5Checksum && Number(f.quotaBytesUsed) > 0 ? f.md5Checksum : null, extra: false,
           }));
         return { files, problem: null };
       } catch (error) {

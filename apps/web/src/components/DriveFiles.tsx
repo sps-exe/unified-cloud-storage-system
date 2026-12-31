@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { api, formatBytes } from '../lib/api';
 import { Problem } from './Sheet';
 
-interface DriveFile { id: string; accountId: string; email: string; name: string; bytes: number; link: string | null; copy: string | null; extra: boolean; added: boolean }
+interface DriveFile { id: string; accountId: string; email: string; name: string; bytes: number; link: string | null; copy: string | null; extra: boolean; added: boolean; theirs: boolean }
 interface Listing { locked: string[]; problems: string[]; files: DriveFile[] }
 
 const key = (f: DriveFile) => `${f.accountId}:${f.id}`;
@@ -81,7 +81,7 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
         {data?.problems.map((p) => <p key={p} className="note break-words">{p}</p>)}
         {data && data.locked.length > 0 && (
           <div className="bg-white rounded-lg border-2 border-ink p-4 space-y-2">
-            <p className="text-[15px]">UCSS sees its own uploads in {data.locked.length === 1 ? 'this drive' : 'these drives'}. To check older files too, pick them in Google’s file window. UCSS can reach only the ones you pick.</p>
+            <p className="text-[15px]">UCSS sees its own uploads in {data.locked.length === 1 ? 'this drive' : 'these drives'}. To check older files too, pick them in Google’s file window. UCSS can reach only the ones you pick. Pick files you own: ones shared with you use none of your space.</p>
             {data.locked.map((email) => (
               <div key={email} className="flex flex-wrap items-center gap-3">
                 <span className="font-bold break-all">{email}</span>
@@ -95,7 +95,7 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
           <div className="bg-white rounded-lg border-2 border-ink p-4 flex flex-wrap items-center gap-3">
             <p className="mr-auto text-[15px]">{extras.length > 0
               ? <><strong>{plural(extras.length, 'spare copy', 'spare copies')}</strong> using {formatBytes(size(extras))}. The oldest of each is kept.</>
-              : <><strong>No duplicates found</strong> among {plural(all.length, 'file')}.</>}</p>
+              : <><strong>No duplicates found</strong> among {plural(all.filter((f) => !f.theirs).length, 'file')} of yours.</>}</p>
             <button className="btn btn-plain" onClick={() => setReload((n) => n + 1)}>Check again</button>
             {extras.length > 0 && <>
               <button className="btn btn-plain" aria-pressed={onlyCopies} onClick={() => { setCopiesOnly(!copiesOnly); setShown(25); }}>{onlyCopies ? 'Show all files' : 'See duplicates'}</button>
@@ -109,11 +109,11 @@ export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged
           <ul className="divide-y-2 divide-quay bg-white rounded-lg px-3">
             {list.slice(0, shown).map((f) => (
               <li key={key(f)} className="flex items-center gap-3 py-2">
-                <label className="flex items-center gap-3 min-w-0 grow cursor-pointer">
-                  <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.has(key(f))} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(key(f))) next.add(key(f)); return next; })} />
+                <label className={`flex items-center gap-3 min-w-0 grow ${f.theirs ? '' : 'cursor-pointer'}`}>
+                  <input type="checkbox" className="h-5 w-5 shrink-0" disabled={f.theirs} checked={picked.has(key(f))} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(key(f))) next.add(key(f)); return next; })} />
                   <span className="min-w-0">
                     <span className="block font-bold truncate" title={f.name}>{f.name}</span>
-                    <span className="block text-sm break-words">{formatBytes(f.bytes)} · {f.email}{f.added && ' · added through UCSS'}{f.copy && <strong> · {f.extra ? 'spare copy' : 'copy to keep'}</strong>}</span>
+                    <span className="block text-sm break-words">{f.theirs ? 'Shared with you by someone else, so it uses none of your space and cannot be binned here' : formatBytes(f.bytes)} · {f.email}{f.added && ' · added through UCSS'}{f.copy && <strong> · {f.extra ? 'spare copy' : 'copy to keep'}</strong>}</span>
                   </span>
                 </label>
                 {f.link && <a className="underline text-sm shrink-0" href={f.link} target="_blank" rel="noreferrer">Open</a>}

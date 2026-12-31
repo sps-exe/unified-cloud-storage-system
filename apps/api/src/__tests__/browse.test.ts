@@ -76,6 +76,18 @@ describe('old files in a drive', () => {
     expect(() => GoogleDriveService.getAuthenticatedClient('')).toThrow(/disconnected/);
   });
 
+  it('shows a picked file that someone else shared, but never calls it a spare copy', async () => {
+    const me = await signUp('picker');
+    await prisma.driveAccount.create({ data: { userId: me.id, encryptedRefreshToken: encryptToken('t'), googleEmail: 'p@gmail.com', googleAccountId: `p-${stamp}` } });
+    const file = { quotaBytesUsed: '900', md5Checksum: 'same', modifiedTime: '2026-01-01' };
+    const list = vi.fn(async (_query: { q: string }) => ({ data: { files: [{ id: 'mine', name: 'a', ownedByMe: true, ...file }, { id: 'shared', name: 'b', ownedByMe: false, ...file }] } }));
+    vi.spyOn(GoogleDriveService, 'getAuthenticatedClient').mockReturnValue({ files: { list } } as never);
+    const { files } = (await request(app).get('/api/accounts/files').set(me.auth).expect(200)).body.data;
+    expect(list.mock.calls[0]![0].q).not.toContain('in owners');
+    expect(files.map((f: { id: string; theirs: boolean; copy: string | null; extra: boolean }) => [f.id, f.theirs, Boolean(f.copy), f.extra]).sort()).toEqual([['mine', false, false, false], ['shared', true, false, false]]);
+    vi.restoreAllMocks();
+  });
+
   it('gives the sample old files with duplicates it can bin', async () => {
     Object.assign(env, { SAMPLE_MODE: true });
     const { accessToken } = (await request(app).post('/api/sample').expect(201)).body.data;

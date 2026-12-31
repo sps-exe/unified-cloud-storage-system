@@ -435,21 +435,22 @@ return searchRes.data.files[0]!.id!;
   }
 
   /**
-   * The files the person owns in one drive, biggest first, whether or not UCSS put them there.
+   * The files in one drive, biggest first. With full access only the person's own, or every file ever shared with
+   * them would come along; without it Google returns just UCSS uploads and picked files, so all of those are wanted.
    * shortcut: stops after 5,000 per drive; page on demand if anyone has more.
    */
-  static async listOwnFiles(encryptedRefreshToken: string): Promise<drive_v3.Schema$File[]> {
+  static async listOwnFiles(encryptedRefreshToken: string, ownedOnly: boolean): Promise<drive_v3.Schema$File[]> {
     try {
       const driveClient = this.getAuthenticatedClient(encryptedRefreshToken);
       const files: drive_v3.Schema$File[] = [];
       let pageToken: string | undefined;
       for (let page = 0; page < 5; page++) {
         const res = await driveClient.files.list({
-          q: `trashed = false and 'me' in owners and mimeType != 'application/vnd.google-apps.folder'`,
+          q: `trashed = false and ${ownedOnly ? "'me' in owners and " : ''}mimeType != 'application/vnd.google-apps.folder'`,
           orderBy: 'quotaBytesUsed desc',
           pageSize: 1000,
           pageToken,
-          fields: 'nextPageToken,files(id,name,quotaBytesUsed,modifiedTime,webViewLink,md5Checksum)',
+          fields: 'nextPageToken,files(id,name,quotaBytesUsed,modifiedTime,webViewLink,md5Checksum,ownedByMe)',
           spaces: 'drive',
         });
         files.push(...(res.data.files ?? []));
