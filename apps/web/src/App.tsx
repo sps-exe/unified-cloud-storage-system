@@ -15,7 +15,7 @@ import { AccountsModal } from './components/AccountsModal';
 import { UploadModal } from './components/UploadModal';
 import { AdminHealthModal } from './components/AdminHealthModal';
 import { WebdavModal } from './components/WebdavModal';
-import { DriveFilesModal } from './components/DriveFilesModal';
+import { DriveFiles } from './components/DriveFiles';
 import { AuthModal } from './components/AuthModal';
 import { Landing } from './components/Landing';
 import { Logo } from './components/Logo';
@@ -50,7 +50,7 @@ function DashboardApp() {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
 
-  const [dialog, setDialog] = useState<'accounts' | 'admin' | 'webdav' | 'all' | null>(null);
+  const [dialog, setDialog] = useState<'accounts' | 'admin' | 'webdav' | null>(null);
   const [auth, setAuth] = useState<{ register: boolean } | null>(null);
   const [startingSample, setStartingSample] = useState(false);
   const [uploadFiles, setUploadFiles] = useState<QueuedFile[] | null>(null);
@@ -275,7 +275,7 @@ function DashboardApp() {
     <div className="min-h-dvh flex flex-col">
       <span className="hookline" aria-hidden />
       <Navbar userEmail={profile.email} isSample={isSample} activeAccountsCount={active}
-        onOpenAccounts={openDrives} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onOpenAllFiles={() => setDialog('all')} onLogout={signOut} />
+        onOpenAccounts={openDrives} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onOpenAllFiles={() => document.getElementById('all-files')?.scrollIntoView({ behavior: 'smooth' })} onLogout={signOut} />
       {connectionLost && (
         <div role="alert" className="bg-crane-deep text-white px-4 sm:px-6 py-2 flex flex-wrap items-center gap-x-4 text-[15px] font-semibold">
           UCSS cannot be reached. You are looking at what was here before.<button className="underline underline-offset-4 min-h-[44px]" onClick={refreshAll}>Try again</button>
@@ -330,6 +330,7 @@ function DashboardApp() {
           selectedMime={selectedMime} onMimeChange={(val) => { setSelectedMime(val); setPage(1); }}
           sortBy={sortBy} sortOrder={sortOrder} onSortChange={(sb, so) => { setSortBy(sb); setSortOrder(so); setPage(1); }}
           page={page} onPageChange={setPage} onOpenUpload={() => setUploadFiles([])} onRefresh={refreshAll} tell={setStory} isLoading={isLoadingFiles} />
+        {!isSample && active > 0 && <DriveFiles drives={active} onChanged={refreshAll} />}
       </main>
       <footer className="bg-ink text-white px-4 sm:px-6 py-6 text-[15px]">Your files stay in your own Google Drives. UCSS keeps only the list.</footer>
 
@@ -341,7 +342,6 @@ function DashboardApp() {
       {uploadFiles && <UploadModal accounts={accounts ?? []} initialFiles={uploadFiles} maxUploadBytes={maxUploadBytes} onClose={() => setUploadFiles(null)} onStart={(items) => { window.scrollTo({ top: 0, behavior: 'smooth' }); void uploads.start(items); }} />}
       {dialog === 'accounts' && <AccountsModal accounts={accounts ?? []} config={config} isSample={isSample} tell={setStory} onClose={() => setDialog(null)} onRefresh={refreshAll} onCreateAccount={signOut} />}
       {dialog === 'admin' && <AdminHealthModal isSample={isSample} tell={setStory} onClose={() => setDialog(null)} onReconciliationComplete={refreshAll} />}
-      {dialog === 'all' && <DriveFilesModal onClose={() => setDialog(null)} onChanged={refreshAll} />}
       {dialog === 'webdav' && <WebdavModal isSample={isSample} onClose={() => setDialog(null)} userEmail={isSample ? 'your email' : profile.email} webdavUrl={config?.webdavUrl} />}
     </div>
   );
