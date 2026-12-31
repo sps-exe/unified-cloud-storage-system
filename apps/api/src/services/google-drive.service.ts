@@ -5,7 +5,7 @@
 // Powered by modular @googleapis/drive and google-auth-library (boots in ~50ms).
 // 
 // SECURITY PRINCIPLES:
-//   - Scope: full 'drive', because people list and bin files they already had. Deleting from that list only moves to Trash.
+//   - Scope: 'drive.file' (only what UCSS creates). Full 'drive' is asked for per account, only to list and bin older files.
 //   - Refresh tokens are encrypted with AES-256-GCM before database insertion.
 //   - State parameter is encrypted and carries a nonce that must match a cookie in the browser that started
 //     the connection, so nobody can be tricked into adding their Drive to someone else's pool.
@@ -22,8 +22,11 @@ import { sampleDriveClient } from '../lib/sample-drive.js';
 import crypto from 'crypto';
 import stream from 'node:stream';
 
+const FILE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const FULL_SCOPE = 'https://www.googleapis.com/auth/drive';
+
 export const DRIVE_SCOPES = [
-  'https://www.googleapis.com/auth/drive',
+  FILE_SCOPE,
   'https://www.googleapis.com/auth/userinfo.email',
   'openid',
 ];
@@ -74,6 +77,7 @@ export interface OAuthCallbackResult {
   quotaLimitBytes: bigint;
   quotaUsedBytes: bigint;
   rootFolderId: string;
+  fullAccess: boolean;
 }
 
 export class GoogleDriveService {
@@ -127,16 +131,17 @@ export class GoogleDriveService {
   /**
    * Generates the Google authorization URL for connecting a Drive account.
    */
-  static getAuthorizationUrl(userId: string, nonce: string): string {
+  static getAuthorizationUrl(userId: string, nonce: string, options: { full?: boolean; email?: string } = {}): string {
     const oauth2Client = this.getOAuth2Client();
     const state = this.generateState(userId, nonce);
 
     return oauth2Client.generateAuthUrl({
       access_type: 'offline', // CRITICAL: required to receive a refresh_token
       prompt: 'consent',     // CRITICAL: forces Google to issue a refresh_token even if previously granted
-      scope: DRIVE_SCOPES,
+      scope: options.full ? [...DRIVE_SCOPES, FULL_SCOPE] : DRIVE_SCOPES,
+      login_hint: options.email,
       state,
-      include_granted_scopes: true,
+      include_granted_scopes: false,
     });
   }
 
@@ -153,6 +158,13 @@ export class GoogleDriveService {
           'Google OAuth',
           'No refresh token returned by Google. Ensure prompt=consent was used.',
         );
+      }
+
+      // People can untick boxes on Google's screen, so ask what was really granted.
+      const granted = (tokens.scope ?? '').split(' ');
+      const fullAccess = granted.includes(FULL_SCOPE);
+      if (!fullAccess && !granted.includes(FILE_SCOPE)) {
+        throw new AppError(400, 'SCOPE_MISSING', 'Google was not allowed to share Drive access. Connect again and tick the Drive box.');
       }
 
       oauth2Client.setCredentials(tokens);
@@ -185,6 +197,7 @@ export class GoogleDriveService {
         quotaLimitBytes,
         quotaUsedBytes,
         rootFolderId,
+        fullAccess,
       };
     } catch (error) {
       logger.error({ error }, 'Failed to exchange Google OAuth code');
@@ -197,6 +210,8 @@ export class GoogleDriveService {
    * Instantiates an authenticated Google Drive client for an account.
    */
   static getAuthenticatedClient(encryptedRefreshToken: string): drive_v3.Drive {
+    // Disconnecting erases the key, so there is nothing to sign in with.
+    if (!encryptedRefreshToken) throw new AppError(409, 'TOKEN_EXPIRED', 'This drive is disconnected. Connect it again to reach its files.');
     const token = decryptToken(encryptedRefreshToken);
     const sample = sampleDriveClient(token);
     if (sample) return sample;
@@ -402,21 +417,39 @@ return searchRes.data.files[0]!.id!;
     }
   }
 
-  /**
-   * The biggest files the person owns in one drive, whether or not UCSS put them there.
-   * shortcut: first 100 matches per drive, page through with nextPageToken if searching is not enough.
-   */
-  static async listOwnFiles(encryptedRefreshToken: string, search: string): Promise<drive_v3.Schema$File[]> {
-    const name = search ? ` and name contains '${search.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'` : '';
+  /** Tells Google to forget a key. Best effort: the key is erased from our database either way. */
+  static async revokeAccess(encryptedRefreshToken: string): Promise<void> {
     try {
-      const res = await this.getAuthenticatedClient(encryptedRefreshToken).files.list({
-        q: `trashed = false and 'me' in owners and mimeType != 'application/vnd.google-apps.folder'${name}`,
-        orderBy: 'quotaBytesUsed desc',
-        pageSize: 100,
-        fields: 'files(id,name,quotaBytesUsed,modifiedTime,webViewLink)',
-        spaces: 'drive',
-      });
-      return res.data.files ?? [];
+      oauthClientCache.delete(encryptedRefreshToken);
+      await this.getOAuth2Client().revokeToken(decryptToken(encryptedRefreshToken));
+    } catch (error) {
+      logger.warn({ error }, 'Google did not confirm that it cancelled the key');
+    }
+  }
+
+  /**
+   * The files the person owns in one drive, biggest first, whether or not UCSS put them there.
+   * shortcut: stops after 5,000 per drive; page on demand if anyone has more.
+   */
+  static async listOwnFiles(encryptedRefreshToken: string): Promise<drive_v3.Schema$File[]> {
+    try {
+      const driveClient = this.getAuthenticatedClient(encryptedRefreshToken);
+      const files: drive_v3.Schema$File[] = [];
+      let pageToken: string | undefined;
+      for (let page = 0; page < 5; page++) {
+        const res = await driveClient.files.list({
+          q: `trashed = false and 'me' in owners and mimeType != 'application/vnd.google-apps.folder'`,
+          orderBy: 'quotaBytesUsed desc',
+          pageSize: 1000,
+          pageToken,
+          fields: 'nextPageToken,files(id,name,quotaBytesUsed,modifiedTime,webViewLink,md5Checksum)',
+          spaces: 'drive',
+        });
+        files.push(...(res.data.files ?? []));
+        pageToken = res.data.nextPageToken ?? undefined;
+        if (!pageToken) break;
+      }
+      return files;
     } catch (error) {
       throw driveError(error, 'Failed to list files in Google Drive');
     }

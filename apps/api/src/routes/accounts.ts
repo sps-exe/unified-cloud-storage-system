@@ -44,8 +44,7 @@ accountsRouter.get(
 // What is already in every connected drive, biggest first
 accountsRouter.get('/files', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const search = String(req.query['q'] ?? '').slice(0, 100);
-    res.status(200).json({ ok: true, data: await DriveBrowseService.list(req.user!.id, search) });
+    res.status(200).json({ ok: true, data: await DriveBrowseService.list(req.user!.id) });
   } catch (error) {
     next(error);
   }

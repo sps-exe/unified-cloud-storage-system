@@ -76,6 +76,7 @@ export interface DriveAccountDto {
 
 /** A drive as the dashboard shows it. */
 export interface DriveAccountDetailDto extends DriveAccountDto {
+  fullAccess: boolean;             // may list and bin files UCSS did not upload
   fileCount: number;
   managedBytes: string;            // what UCSS itself stored there; the rest of quotaUsedBytes is Gmail, Photos and so on
   keptFreeBytes: string;           // always left empty, so Gmail on that account keeps working

@@ -15,10 +15,12 @@ const LIFETIME_HOURS = 6;
 const MAX_LIVE_SAMPLES = 40;
 
 /** Small on purpose: one upload visibly changes which drive has the most room. */
+// Files "already there", with the same video saved three times so the duplicate finder has work to do.
+const old = (name: string, mb: number, md5: string) => ({ name, size: Math.round(mb * MB), md5 });
 const START_DRIVES = [
-  { name: 'home@pretend.drive', limit: 30 * MB, otherUsed: 8 * MB },
-  { name: 'college@pretend.drive', limit: 30 * MB, otherUsed: 12 * MB },
-  { name: 'old-phone@pretend.drive', limit: 30 * MB, otherUsed: 18 * MB },
+  { name: 'home@pretend.drive', limit: 30 * MB, otherUsed: 8 * MB, already: [old('beach-trip.mp4', 5, 'beach'), old('resume.pdf', 0.2, 'resume')] },
+  { name: 'college@pretend.drive', limit: 30 * MB, otherUsed: 12 * MB, already: [old('lecture-recording.mp4', 7, 'lecture'), old('beach-trip.mp4', 5, 'beach')] },
+  { name: 'old-phone@pretend.drive', limit: 30 * MB, otherUsed: 18 * MB, already: [old('beach-trip (1).mp4', 5, 'beach'), old('old-backup.zip', 6, 'backup'), old('IMG_2041.jpg', 3, 'photo'), old('IMG_2041 copy.jpg', 3, 'photo')] },
 ];
 const EXTRA_DRIVES = ['family@pretend.drive', 'camera@pretend.drive', 'spare@pretend.drive'];
 
@@ -75,14 +77,14 @@ export class SampleService {
     if (!isSampleEmail(user.email)) throw new ForbiddenError('This only works in sample mode');
   }
 
-  private static async insertDrive(userId: string, drive: { name: string; limit: number; otherUsed: number }): Promise<void> {
+  private static async insertDrive(userId: string, drive: { name: string; limit: number; otherUsed: number; already?: ReturnType<typeof old>[] }): Promise<void> {
     const id = crypto.randomUUID();
-    const token = createSampleDrive(id, drive.limit, drive.otherUsed);
+    const token = createSampleDrive(id, drive.limit, drive.otherUsed, drive.already);
     await prisma.$executeRaw`
       INSERT INTO drive_accounts (id, user_id, google_email, google_account_id, encrypted_refresh_token, status,
-        quota_limit_bytes, quota_used_bytes, reserved_bytes, quota_last_synced_at, connected_at, updated_at, last_verified_at)
+        quota_limit_bytes, quota_used_bytes, reserved_bytes, quota_last_synced_at, connected_at, updated_at, last_verified_at, full_access)
       VALUES (gen_random_uuid(), ${userId}::uuid, ${drive.name}, ${id}, ${encryptToken(token)}, 'ACTIVE'::"AccountStatus",
-        ${BigInt(drive.limit)}, ${BigInt(drive.otherUsed)}, 0::bigint, NOW(), clock_timestamp(), NOW(), NOW())`;
+        ${BigInt(drive.limit)}, ${BigInt(drive.otherUsed)}, 0::bigint, NOW(), clock_timestamp(), NOW(), NOW(), TRUE)`;
   }
 
   private static async remove(userIds: string[]): Promise<void> {

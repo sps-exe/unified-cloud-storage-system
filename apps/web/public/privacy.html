@@ -16,7 +16,8 @@
 <h2>What it asks Google for</h2>
 <ul>
   <li>Your Google email address, to label each drive you connect.</li>
-  <li>Access to your Google Drive (the <code>drive</code> permission), so it can store your uploads, list the files you own and move the ones you choose to Trash. File names in that list are shown to you and not saved.</li>
+  <li>Access to the files UCSS itself creates in your Drive (the <code>drive.file</code> permission). This is all it asks when you connect.</li>
+  <li>Only if you press <em>Show my old files</em> for a drive: access to that whole Drive (the <code>drive</code> permission), to list the files you own, find duplicates and move the ones you choose to Trash. File names and fingerprints in that list are used to show it to you and are not saved.</li>
   <li>How full your Drive is, to choose where a new file goes.</li>
 </ul>
 
@@ -34,7 +35,7 @@
 <p>UCSS's use of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
 
 <h2>Removing your data</h2>
-<p>You can delete files inside UCSS. Disconnecting a drive stops UCSS using it, but its record stays stored. To cancel the access key itself, remove UCSS at <a href="https://myaccount.google.com/permissions">your Google account permissions</a>.</p>
+<p>You can delete files inside UCSS. Disconnecting a drive cancels UCSS's access with Google and erases the stored key; the record of its files stays. You can also remove UCSS at <a href="https://myaccount.google.com/permissions">your Google account permissions</a>.</p>
 <p>To have your UCSS account and its records erased, or to ask anything else, <a href="https://github.com/sps-exe/unified-cloud-storage-system/issues">open an issue on GitHub</a>. Please do not put private details in the issue.</p>
 
 <p><a href="/">Back to UCSS</a></p>

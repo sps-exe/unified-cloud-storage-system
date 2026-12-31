@@ -72,7 +72,7 @@ pnpm build && pnpm start          # http://localhost:4000
 - **A file is never cut into pieces.** It has to fit on one drive. In return it stays a normal file in your own Google Drive, in a folder called `_UCSS_ROOT_`.
 - **It is not a backup.** Each file is stored once.
 - **Deleting is final.** Files skip the Google bin, because the bin still uses space.
-- **All my files** lists what you already own in each drive, biggest first, and moves what you pick to Google's Trash. This needs Google's full `drive` permission, so Google shows an "unverified app" warning when you connect.
+- **Clean up** lists what you already own in each drive, biggest first, finds duplicates across drives, and moves what you pick to Google's Trash. UCSS asks only for the files it creates when you connect (`drive.file`); full `drive` access is asked for per account when you press **Show my old files**.
 - The folder on your computer has no sub-folders: a file from a folder upload shows as `photos∕cat.png` (a look-alike slash). Windows only accepts the folder over https.
 - Signing out ends your sessions on every device.
 - Updating an older install runs one small database change (`pnpm db:deploy`; Docker does it by itself).

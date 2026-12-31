@@ -29,6 +29,7 @@ const CONNECT_ERRORS: Record<string, string> = {
   cancelled: 'The Google connection was cancelled.',
   expired: 'That Google connection ran out of time or was started in another browser. Press Connect again, here.',
   failed: 'Google did not finish the connection. Try again.',
+  scope: 'Drive access was not ticked on Google’s screen. Connect again and tick the Drive box.',
 };
 
 function DashboardApp() {
@@ -160,8 +161,15 @@ function DashboardApp() {
   }, [session, fetchAccounts, fetchCargo, noticeFailure]);
   // Only a drive that really is in the pool is announced; the address alone proves nothing.
   useEffect(() => {
-    if (!connected.current || !accounts?.some((a) => a.googleEmail === connected.current)) return;
-    setStory({ tone: 'good', what: `${connected.current} joined the pool.`, why: 'Its free space now counts for every file you add. What was already in it is under All my files.', without: 'You would sign in to this account separately to use its space.' });
+    const drive = accounts?.find((a) => a.googleEmail === connected.current);
+    if (!drive) return;
+    const wanted = sessionStorage.getItem('ucss_full_for');
+    sessionStorage.removeItem('ucss_full_for');
+    // Picking another Google account, or leaving the box unticked, must not look like success.
+    if (wanted && (wanted !== drive.googleEmail || !drive.fullAccess)) {
+      toast.error(`Old files of ${wanted} are still hidden. Press “Show my old files” again, pick that account and tick the Drive box.`);
+    }
+    setStory({ tone: 'good', what: `${connected.current} joined the pool.`, why: 'Its free space now counts for every file you add. To see what was already in it, look under “Already in your drives”.', without: 'You would sign in to this account separately to use its space.' });
     connected.current = null;
   }, [accounts]);
   useEffect(() => {
@@ -275,7 +283,7 @@ function DashboardApp() {
     <div className="min-h-dvh flex flex-col">
       <span className="hookline" aria-hidden />
       <Navbar userEmail={profile.email} isSample={isSample} activeAccountsCount={active}
-        onOpenAccounts={openDrives} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onOpenAllFiles={() => document.getElementById('all-files')?.scrollIntoView({ behavior: 'smooth' })} onLogout={signOut} />
+        onOpenAccounts={openDrives} onOpenAdmin={() => setDialog('admin')} onOpenWebdav={() => setDialog('webdav')} onOpenAllFiles={() => { const list = document.getElementById('all-files'); if (list) list.scrollIntoView({ behavior: 'smooth' }); else openDrives(); }} onLogout={signOut} />
       {connectionLost && (
         <div role="alert" className="bg-crane-deep text-white px-4 sm:px-6 py-2 flex flex-wrap items-center gap-x-4 text-[15px] font-semibold">
           UCSS cannot be reached. You are looking at what was here before.<button className="underline underline-offset-4 min-h-[44px]" onClick={refreshAll}>Try again</button>
@@ -330,7 +338,7 @@ function DashboardApp() {
           selectedMime={selectedMime} onMimeChange={(val) => { setSelectedMime(val); setPage(1); }}
           sortBy={sortBy} sortOrder={sortOrder} onSortChange={(sb, so) => { setSortBy(sb); setSortOrder(so); setPage(1); }}
           page={page} onPageChange={setPage} onOpenUpload={() => setUploadFiles([])} onRefresh={refreshAll} tell={setStory} isLoading={isLoadingFiles} />
-        {!isSample && active > 0 && <DriveFiles drives={active} onChanged={refreshAll} />}
+        {active > 0 && <DriveFiles drives={accounts!.filter((a) => a.status === 'ACTIVE').map((a) => `${a.id}:${a.fullAccess}`).join()} isSample={isSample} onChanged={refreshAll} />}
       </main>
       <footer className="bg-ink text-white px-4 sm:px-6 py-6 text-[15px]">Your files stay in your own Google Drives. UCSS keeps only the list.</footer>
 

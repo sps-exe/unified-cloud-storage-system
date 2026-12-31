@@ -13,6 +13,7 @@ import { GoogleDriveService, isTokenRevokedError } from './google-drive.service.
 import { NotFoundError, AppError, ConflictError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
+import { isSampleEmail } from '../lib/sample-drive.js';
 import type { DriveAccountDto, DriveAccountDetailDto, AccountStatus } from '@ucss/shared';
 
 export class AccountsService {
@@ -54,7 +55,8 @@ export class AccountsService {
         quota_last_synced_at,
         connected_at,
         updated_at,
-        last_verified_at
+        last_verified_at,
+        full_access
       )
       VALUES (
         gen_random_uuid(),
@@ -69,11 +71,13 @@ export class AccountsService {
         NOW(),
         NOW(),
         NOW(),
-        NOW()
+        NOW(),
+        ${googleData.fullAccess === true}
       )
       ON CONFLICT (user_id, google_account_id) DO UPDATE SET
         encrypted_refresh_token = EXCLUDED.encrypted_refresh_token,
         status = 'ACTIVE'::"AccountStatus",
+        full_access = EXCLUDED.full_access,
         quota_limit_bytes = EXCLUDED.quota_limit_bytes,
         quota_used_bytes = EXCLUDED.quota_used_bytes,
         quota_last_synced_at = NOW(),
@@ -183,6 +187,7 @@ export class AccountsService {
       id: string;
       google_email: string;
       status: AccountStatus;
+        full_access: boolean;
       quota_limit_bytes: string;
       quota_used_bytes: string;
       reserved_bytes: string;
@@ -201,6 +206,7 @@ export class AccountsService {
         da.id,
         da.google_email,
         da.status,
+        da.full_access,
         da.quota_limit_bytes::text,
         da.quota_used_bytes::text,
         da.reserved_bytes::text,
@@ -232,6 +238,7 @@ export class AccountsService {
       id: r.id,
       googleEmail: r.google_email,
       status: r.status,
+      fullAccess: r.full_access,
       quotaLimitBytes: r.quota_limit_bytes,
       quotaUsedBytes: r.quota_used_bytes,
       quotaAvailableBytes: r.quota_available_bytes,
@@ -358,8 +365,8 @@ export class AccountsService {
     userId: string,
     accountId: string,
   ): Promise<{ message: string; activeFilesCount: number }> {
-    const [account] = await prisma.$queryRaw<Array<{ id: string; google_email: string }>>`
-      SELECT id, google_email
+    const [account] = await prisma.$queryRaw<Array<{ id: string; google_email: string; google_account_id: string; encrypted_refresh_token: string }>>`
+      SELECT id, google_email, google_account_id, encrypted_refresh_token
       FROM drive_accounts
       WHERE id = ${accountId}::uuid AND user_id = ${userId}::uuid
       LIMIT 1;
@@ -386,6 +393,14 @@ export class AccountsService {
         updated_at = NOW()
       WHERE id = ${accountId}::uuid;
     `;
+
+    // Cancel the key at Google and erase it. Pretend drives keep theirs, so "Connect again" still works in the sample.
+    if (!isSampleEmail(account.google_email) && account.encrypted_refresh_token) {
+      // Cancelling ends every grant this Google account gave UCSS, so leave it if another login still uses it.
+      const others = await prisma.driveAccount.count({ where: { googleAccountId: account.google_account_id, id: { not: accountId }, status: 'ACTIVE' } });
+      if (others === 0) await GoogleDriveService.revokeAccess(account.encrypted_refresh_token);
+      await prisma.driveAccount.update({ where: { id: accountId }, data: { encryptedRefreshToken: '', fullAccess: false } });
+    }
 
     await prisma.$executeRaw`
       INSERT INTO audit_logs (

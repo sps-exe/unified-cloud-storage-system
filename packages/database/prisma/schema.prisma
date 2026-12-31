@@ -112,6 +112,8 @@ model DriveAccount {
   // AES-256-GCM encrypted: "iv:authTag:ciphertext" — all hex-encoded
   encryptedRefreshToken String        @map("encrypted_refresh_token") @db.Text
   status                AccountStatus @default(ACTIVE)
+  // True once the person lets UCSS read the whole Drive, not only its own uploads
+  fullAccess            Boolean       @default(false) @map("full_access")
   // Quota fields — all in BYTES (bigint). Never store as GB float.
   quotaLimitBytes       BigInt        @default(0) @map("quota_limit_bytes") @db.BigInt
   quotaUsedBytes        BigInt        @default(0) @map("quota_used_bytes") @db.BigInt

@@ -23,7 +23,8 @@ export const sampleEmailPattern = `%${SAMPLE_DOMAIN}`;
 export const SAMPLE_MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 
 interface StoredFile { size: number; tag?: string }
-interface SampleDrive { limit: number; otherUsed: number; plugged: boolean; files: Map<string, StoredFile> }
+interface OldFile { name: string; size: number; md5: string }
+interface SampleDrive { limit: number; otherUsed: number; plugged: boolean; files: Map<string, StoredFile>; old: Map<string, OldFile> }
 
 // shortcut: kept in memory, so one server process only and a restart ends every sample; use a table if UCSS ever runs on several servers.
 const drives = new Map<string, SampleDrive>();
@@ -32,8 +33,8 @@ const sampleRoot = () => path.join(path.dirname(uploadTmpDir()), 'ucss-sample');
 const dirOf = (id: string) => path.join(sampleRoot(), id);
 const usedBy = (d: SampleDrive) => d.otherUsed + [...d.files.values()].reduce((sum, f) => sum + f.size, 0);
 
-export function createSampleDrive(id: string, limit: number, otherUsed: number): string {
-  drives.set(id, { limit, otherUsed, plugged: true, files: new Map() });
+export function createSampleDrive(id: string, limit: number, otherUsed: number, already: OldFile[] = []): string {
+  drives.set(id, { limit, otherUsed, plugged: true, files: new Map(), old: new Map(already.map((f) => [crypto.randomUUID(), f])) });
   fs.mkdirSync(dirOf(id), { recursive: true });
   return TOKEN_PREFIX + id;
 }
@@ -81,6 +82,9 @@ export function sampleDriveClient(token: string): drive_v3.Drive | undefined {
     files: {
       list: async ({ q }: { q: string }) => {
         const d = open();
+        if (q.includes("'me' in owners")) {
+          return { data: { files: [...d.old].map(([fileId, f]) => ({ id: fileId, name: f.name, quotaBytesUsed: String(f.size), md5Checksum: f.md5 })) } };
+        }
         const tag = /value='([^']+)'/.exec(q)?.[1];
         return { data: { files: tag ? [...d.files].filter(([, f]) => f.tag === tag).map(([fileId]) => ({ id: fileId })) : [{ id: 'root' }] } };
       },
@@ -102,8 +106,11 @@ export function sampleDriveClient(token: string): drive_v3.Drive | undefined {
         const range = /^bytes=(\d+)-(\d+)$/.exec(options.headers?.['Range'] ?? '');
         return { data: fs.createReadStream(path.join(dirOf(id), fileId), range ? { start: Number(range[1]), end: Number(range[2]) } : {}) };
       },
-      update: async ({ fileId }: { fileId: string }) => {
-        stored(open(), fileId);
+      update: async ({ fileId, requestBody }: { fileId: string; requestBody?: { trashed?: boolean } }) => {
+        const d = open();
+        // Binning a file that was already there: like Google, the space comes back only when Trash is emptied.
+        if (requestBody?.trashed && d.old.delete(fileId)) return { data: { id: fileId } };
+        stored(d, fileId);
         return { data: { id: fileId } };
       },
       delete: async ({ fileId }: { fileId: string }) => {

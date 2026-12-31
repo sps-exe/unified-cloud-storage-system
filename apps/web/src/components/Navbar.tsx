@@ -17,15 +17,15 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({ userEmail, isSample, activeAccountsCount, onOpenAccounts, onOpenAdmin, onOpenWebdav, onOpenAllFiles, onLogout }) => {
   const items = [
     { label: 'Drives', full: `Drives, ${activeAccountsCount} connected`, count: activeAccountsCount, Icon: HardDrive, onClick: onOpenAccounts },
-    ...(isSample ? [] : [{ label: 'All my files', full: 'Everything already in your drives', Icon: Search, onClick: onOpenAllFiles }]),
+    { label: 'Clean up', full: 'Clean up: files already in your drives', Icon: Search, onClick: onOpenAllFiles },
     { label: 'Open as a folder', full: 'Open as a folder on this computer', Icon: Folder, onClick: onOpenWebdav },
     { label: 'Check-up', full: 'Check-up', Icon: ShieldCheck, onClick: onOpenAdmin },
   ];
   return (
     <header className="bg-ink text-white sticky top-0 z-30">
-      <div className="px-3 sm:px-6 h-16 flex items-center gap-2 sm:gap-4">
+      <div className="px-1 min-[360px]:px-3 sm:px-6 h-16 flex items-center gap-1 min-[360px]:gap-2 sm:gap-4">
         <span className="flex items-center gap-2.5 mr-auto min-w-0">
-          <Logo className="h-10 w-10 shrink-0" />
+          <Logo className="h-10 w-10 shrink-0 hidden min-[360px]:block" />
           <span className="display text-2xl hidden min-[430px]:inline">UCSS</span>
         </span>
         <nav aria-label="Main" className="flex items-center gap-0.5 sm:gap-1">

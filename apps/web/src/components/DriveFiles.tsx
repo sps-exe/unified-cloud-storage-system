@@ -2,13 +2,18 @@ import React, { useEffect, useState } from 'react';
 import { api, formatBytes } from '../lib/api';
 import { Problem } from './Sheet';
 
-interface DriveFile { id: string; accountId: string; email: string; name: string; bytes: number; modified: string | null; link: string | null }
-interface Listing { drives: Array<{ email: string; count: number; problem: string | null }>; files: DriveFile[] }
+interface DriveFile { id: string; accountId: string; email: string; name: string; bytes: number; link: string | null; copy: string | null; extra: boolean }
+interface Listing { locked: string[]; problems: string[]; files: DriveFile[] }
 
-export const DriveFiles: React.FC<{ drives: number; onChanged: () => void }> = ({ drives, onChanged }) => {
-  const [shown, setShown] = useState(25);
-  const [search, setSearch] = useState('');
+const key = (f: DriveFile) => `${f.accountId}:${f.id}`;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** What is already in the drives: search it, find duplicates, move things to Trash. */
+export const DriveFiles: React.FC<{ drives: string; isSample: boolean; onChanged: () => void }> = ({ drives, isSample, onChanged }) => {
   const [data, setData] = useState<Listing | null>(null);
+  const [search, setSearch] = useState('');
+  const [copiesOnly, setCopiesOnly] = useState(false);
+  const [shown, setShown] = useState(25);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -17,33 +22,49 @@ export const DriveFiles: React.FC<{ drives: number; onChanged: () => void }> = (
 
   useEffect(() => {
     let stale = false;
-    const timer = setTimeout(async () => {
-      try {
-        const res = await api.request<Listing>(`/api/accounts/files?q=${encodeURIComponent(search)}`);
-        if (!stale) { setData(res.data); setPicked(new Set()); }
-      } catch (e) {
-        if (!stale) setError(e instanceof Error ? e.message : 'Your drives could not be read');
-      }
-    }, search ? 400 : 0);
-    return () => { stale = true; clearTimeout(timer); };
-  }, [search, reload, drives]); // a newly connected drive is read straight away
+    api.request<Listing>('/api/accounts/files')
+      .then((res) => { if (!stale) { setData(res.data); setPicked(new Set()); } })
+      .catch((e) => { if (!stale) setError(e instanceof Error ? e.message : 'Your drives could not be read'); });
+    return () => { stale = true; };
+  }, [drives, reload]); // a newly connected or unlocked drive is read straight away
 
-  const key = (f: DriveFile) => `${f.accountId}:${f.id}`;
-  const chosen = data?.files.filter((f) => picked.has(key(f))) ?? [];
-  const chosenBytes = chosen.reduce((sum, f) => sum + f.bytes, 0);
+  const all = data?.files ?? [];
+  const extras = all.filter((f) => f.extra);
+  const needle = search.trim().toLowerCase();
+  const onlyCopies = copiesOnly && extras.length > 0; // once the spares are gone, show everything again
+  const list = all.filter((f) => (!needle || f.name.toLowerCase().includes(needle)) && (!onlyCopies || f.copy));
+  if (onlyCopies) list.sort((x, y) => y.bytes - x.bytes || x.copy!.localeCompare(y.copy!));
+  const chosen = all.filter((f) => picked.has(key(f)));
+  const size = (files: DriveFile[]) => files.reduce((sum, f) => sum + f.bytes, 0);
+
+  const allow = async (email: string) => {
+    setError('');
+    try {
+      sessionStorage.setItem('ucss_full_for', email); // checked when Google sends us back
+      const res = await api.request<{ url: string }>(`/api/oauth/google/connect?full=1&email=${encodeURIComponent(email)}`);
+      window.location.href = res.data.url;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Google could not be opened');
+    }
+  };
 
   const bin = async () => {
-    if (!window.confirm(`Move ${chosen.length} file${chosen.length === 1 ? '' : 's'} to Google Drive's Trash? You can restore them there for 30 days.`)) return;
+    // Say so when a choice would leave no copy at all.
+    const gone = new Set(chosen.filter((f) => f.copy && all.filter((o) => o.copy === f.copy).every((o) => picked.has(key(o)))).map((f) => f.copy)).size;
+    const warning = gone > 0 ? ` This includes EVERY copy of ${plural(gone, 'file')}.` : '';
+    if (!window.confirm(`Move ${plural(chosen.length, 'file')} to Trash?${warning}${isSample ? '' : ' You can restore them in Google Drive for 30 days.'}`)) return;
     setBusy(true); setError(''); setDone('');
     let moved = 0;
+    let lastProblem = '';
     for (const f of chosen) {
       try {
         await api.request(`/api/accounts/${f.accountId}/trash`, { method: 'POST', body: JSON.stringify({ fileId: f.id }) });
         moved++;
       } catch (e) {
-        setError(`${f.name}: ${e instanceof Error ? e.message : 'not moved'}`);
+        lastProblem = `${f.name}: ${e instanceof Error ? e.message : 'not moved'}`;
       }
     }
+    if (moved < chosen.length) setError(`${chosen.length - moved} not moved. ${lastProblem}`);
     setDone(`Moved ${moved} to Trash.`);
     setBusy(false);
     setReload((n) => n + 1);
@@ -53,34 +74,52 @@ export const DriveFiles: React.FC<{ drives: number; onChanged: () => void }> = (
   return (
     <section id="all-files" aria-labelledby="all-files-title" className="px-3 sm:px-6 pb-14 scroll-mt-20">
       <h2 id="all-files-title" className="text-4xl">Already in your drives</h2>
-      <p className="mt-2 mb-4 text-[15px]">Files you own in your connected drives, biggest first. Files you added through UCSS are in “Your files” above.</p>
+      <p className="mt-2 mb-4 text-[15px]">{isSample ? 'Pretend files that were in these drives before. Try finding the duplicates.' : 'Files you own that were not added through UCSS, biggest first.'}</p>
       <div className="space-y-4">
-        <input className="field w-full" type="search" aria-label="Search by name" placeholder="Search by name" value={search} onChange={(e) => setSearch(e.target.value)} />
         {error && <Problem>{error}</Problem>}
-        {done && <p role="status" className="note">{done} Space comes back after you <a className="underline" href="https://drive.google.com/drive/trash" target="_blank" rel="noreferrer">empty the Trash</a> for that account.</p>}
-        {data?.drives.filter((d) => d.problem || (!search && d.count === 0)).map((d) => (
-          <p key={d.email} className="note break-words">{d.email}: {d.problem ?? 'nothing to show. If you connected this drive before, connect it again from Drives and allow Drive access.'}</p>
-        ))}
+        {done && <p role="status" className="note">{done}{!isSample && <> Space comes back after you <a className="underline" href="https://drive.google.com/drive/trash" target="_blank" rel="noreferrer">empty the Trash</a> for that account.</>}</p>}
+        {data?.problems.map((p) => <p key={p} className="note break-words">{p}</p>)}
+        {data && data.locked.length > 0 && (
+          <div className="bg-white rounded-lg border-2 border-ink p-4 space-y-2">
+            <p className="text-[15px]">UCSS can only see its own uploads in {data.locked.length === 1 ? 'this drive' : 'these drives'}. To list older files, Google has to allow access to the whole Drive. It will warn that the app is not verified: press Advanced, then continue.</p>
+            {data.locked.map((email) => (
+              <div key={email} className="flex flex-wrap items-center gap-3">
+                <span className="font-bold break-all">{email}</span>
+                <button className="btn btn-ink" onClick={() => allow(email)}>Show my old files</button>
+              </div>
+            ))}
+          </div>
+        )}
         {!data && !error && <p>Reading your drives…</p>}
-        {data && data.files.length === 0 && <p>No files found.</p>}
-        <ul className="divide-y-2 divide-quay bg-white rounded-lg px-3">
-          {data?.files.slice(0, shown).map((f) => (
-            <li key={key(f)} className="flex items-center gap-3 py-2">
-              <label className="flex items-center gap-3 min-w-0 grow cursor-pointer">
-                <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.has(key(f))} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(key(f))) next.add(key(f)); return next; })} />
-                <span className="min-w-0">
-                  <span className="block font-bold truncate" title={f.name}>{f.name}</span>
-                  <span className="block text-sm truncate">{formatBytes(f.bytes)} · {f.email}</span>
-                </span>
-              </label>
-              {f.link && <a className="underline text-sm shrink-0" href={f.link} target="_blank" rel="noreferrer">Open</a>}
-            </li>
-          ))}
-        </ul>
-        {data && data.files.length > shown && <button className="btn btn-plain w-full" onClick={() => setShown((n) => n + 50)}>Show more ({data.files.length - shown} left)</button>}
+        {extras.length > 0 && (
+          <div className="bg-white rounded-lg border-2 border-ink p-4 flex flex-wrap items-center gap-3">
+            <p className="mr-auto text-[15px]"><strong>{plural(extras.length, 'spare copy', 'spare copies')}</strong> using {formatBytes(size(extras))}. The oldest of each is kept.</p>
+            <button className="btn btn-plain" aria-pressed={onlyCopies} onClick={() => { setCopiesOnly(!copiesOnly); setShown(25); }}>{onlyCopies ? 'Show all files' : 'See duplicates'}</button>
+            <button className="btn btn-main" onClick={() => { setPicked(new Set(extras.map(key))); setCopiesOnly(true); setSearch(''); }}>Tick the spare copies</button>
+          </div>
+        )}
+        {all.length > 0 && <input className="field w-full" type="search" aria-label="Search old files by name" placeholder="Search by name" value={search} onChange={(e) => { setSearch(e.target.value); setShown(25); }} />}
+        {data && list.length === 0 && (data.locked.length === 0 || all.length > 0) && <p>No files found.</p>}
+        {list.length > 0 && (
+          <ul className="divide-y-2 divide-quay bg-white rounded-lg px-3">
+            {list.slice(0, shown).map((f) => (
+              <li key={key(f)} className="flex items-center gap-3 py-2">
+                <label className="flex items-center gap-3 min-w-0 grow cursor-pointer">
+                  <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.has(key(f))} onChange={() => setPicked((old) => { const next = new Set(old); if (!next.delete(key(f))) next.add(key(f)); return next; })} />
+                  <span className="min-w-0">
+                    <span className="block font-bold truncate" title={f.name}>{f.name}</span>
+                    <span className="block text-sm break-words">{formatBytes(f.bytes)} · {f.email}{f.copy && <strong> · {f.extra ? 'spare copy' : 'copy to keep'}</strong>}</span>
+                  </span>
+                </label>
+                {f.link && <a className="underline text-sm shrink-0" href={f.link} target="_blank" rel="noreferrer">Open</a>}
+              </li>
+            ))}
+          </ul>
+        )}
+        {list.length > shown && <button className="btn btn-plain w-full" onClick={() => setShown((n) => n + 50)}>Show more ({list.length - shown} left)</button>}
         {chosen.length > 0 && (
-          <div className="sticky bottom-0 bg-white py-2">
-            <button className="btn btn-ink w-full" disabled={busy} onClick={bin}>{busy ? 'Moving…' : `Move ${chosen.length} to Trash (${formatBytes(chosenBytes)})`}</button>
+          <div className="sticky bottom-0 py-2">
+            <button className="btn btn-ink w-full" disabled={busy} onClick={bin}>{busy ? 'Moving…' : `Move ${chosen.length} to Trash (${formatBytes(size(chosen))})`}</button>
           </div>
         )}
       </div>

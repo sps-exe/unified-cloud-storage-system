@@ -7,7 +7,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { GoogleDriveService } from '../services/google-drive.service.js';
 import { AccountsService } from '../services/accounts.service.js';
 import { requireAuth } from '../middleware/index.js';
-import { ForbiddenError, UnauthorizedError, ValidationError } from '../lib/errors.js';
+import { AppError, ForbiddenError, UnauthorizedError, ValidationError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { env } from '../lib/env.js';
 import { isSampleEmail } from '../lib/sample-drive.js';
@@ -34,7 +34,8 @@ oauthRouter.get(
     if (isSampleEmail(req.user!.email)) throw new ForbiddenError('Create an account first. A sample is thrown away, so it must not hold a real Google Drive.');
     const userId = req.user!.id;
     const nonce = crypto.randomBytes(16).toString('hex');
-    const url = GoogleDriveService.getAuthorizationUrl(userId, nonce);
+    const email = typeof req.query['email'] === 'string' ? req.query['email'].slice(0, 255) : undefined;
+    const url = GoogleDriveService.getAuthorizationUrl(userId, nonce, { full: req.query['full'] === '1', email });
     res.cookie(NONCE_COOKIE, nonce, { ...nonceCookie, maxAge: 10 * 60 * 1000 });
 
     const response: ApiResponse<{ url: string; authUrl: string }> = {
@@ -89,7 +90,8 @@ oauthRouter.get(
       // address, so a crafted link cannot put its own words on the screen.
       if (!req.headers.accept?.includes('application/json')) {
         logger.warn({ error }, 'Google connection failed');
-        return res.redirect(`${env.APP_URL.replace(/\/$/, '')}/?connect_error=${error instanceof UnauthorizedError ? 'expired' : 'failed'}`);
+        const why = error instanceof UnauthorizedError ? 'expired' : error instanceof AppError && error.code === 'SCOPE_MISSING' ? 'scope' : 'failed';
+        return res.redirect(`${env.APP_URL.replace(/\/$/, '')}/?connect_error=${why}`);
       }
       next(error);
     }
