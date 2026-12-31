@@ -17,10 +17,9 @@ services:
         value: production
       - key: PORT
         value: 4000
+      # Any Postgres that does not expire (Neon free works). Paste its direct connection string in Render.
       - key: DATABASE_URL
-        fromDatabase:
-          name: ucss-postgres
-          property: connectionString
+        sync: false
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
@@ -37,12 +36,3 @@ services:
         value: true
       - key: SAMPLE_MODE
         value: true
-
-databases:
-  # ─── Managed PostgreSQL 16 Database ────────────────────────────────────────
-  - name: ucss-postgres
-    databaseName: ucss_db
-    user: ucss_user
-    plan: free
-    region: oregon
-    postgresMajorVersion: 16
