@@ -22,6 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { prisma } from '@ucss/database';
+import { AllocationService } from '../services/allocation.service.js';
 import { AuthService } from '../services/auth.service.js';
 import { FilesService } from '../services/files.service.js';
 import { GoogleDriveService } from '../services/google-drive.service.js';
@@ -396,6 +397,8 @@ webdavRouter.put('*', async (req: Request, res: Response, next: NextFunction) =>
       res.status(201).end();
       return;
     }
+
+    await AllocationService.requireDrive(userId);
 
     // Spool to disk with a hard size cap instead of buffering the body in memory.
     let received = 0;

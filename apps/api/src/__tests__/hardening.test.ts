@@ -160,7 +160,7 @@ describe('when things go wrong', () => {
     const d = await addDrive(u.id, 15 * GB);
     const { fileId, uploadOperationId } = (await request(app).post('/api/files/allocate').set(as(u)).send({ originalFilename: 'big', fileSizeBytes: 5000 })).body.data;
     expect((await quota(d)).reserved).toBe('5000');
-    const before = fs.readdirSync(uploadTmpDir()).length;
+    const before = new Set(fs.readdirSync(uploadTmpDir())); // other test files spool here too
     const server = app.listen(0);
     const req = http.request({
       port: (server.address() as AddressInfo).port, method: 'POST', path: '/api/files/upload',
@@ -172,7 +172,7 @@ describe('when things go wrong', () => {
     await new Promise((r) => setTimeout(r, 200));
     req.destroy();
     await vi.waitFor(async () => expect((await quota(d)).reserved).toBe('0'), { timeout: 3000 });
-    await vi.waitFor(() => expect(fs.readdirSync(uploadTmpDir()).length).toBe(before), { timeout: 3000 });
+    await vi.waitFor(() => expect(fs.readdirSync(uploadTmpDir()).filter((f) => !before.has(f))).toEqual([]), { timeout: 3000 });
     server.close();
   });
 
@@ -219,9 +219,24 @@ describe('between two users', () => {
     expect((await request(app).get('/webdav/page.html').set(as(u))).headers['content-security-policy']).toMatch(/^sandbox/);
   });
 
+  it('takes no bytes from someone with nowhere to put them', async () => {
+    const u = await signUp();
+    expect((await upload(u, 'x', 'a.txt')).body.error.code).toBe('NO_DRIVE_ACCOUNT');
+    expect((await request(app).put('/webdav/a.txt').set(as(u)).send('x')).status).toBe(409);
+  });
+
+  it('refuses a form stuffed with fields before it can fill the memory', async () => {
+    const u = await signUp();
+    await addDrive(u.id, 15 * GB);
+    let form = request(app).post('/api/files/upload').set(as(u));
+    for (let i = 0; i < 20; i++) form = form.field(`f${i}`, 'x');
+    expect((await form.attach('file', Buffer.from('a'), 'a.txt')).body.error.code).toBe('MULTIPART_ERROR');
+  });
+
   it('keeps files, drives and reservations private', async () => {
     const [a, b] = [await signUp(), await signUp()];
     const d = await addDrive(a.id, 15 * GB);
+    await addDrive(b.id, 15 * GB); // or b is turned away for having nowhere to upload, before ownership is even looked at
     const id = (await upload(a, 'secret', 'a.txt')).body.data.id;
     const { fileId, uploadOperationId } = (await request(app).post('/api/files/allocate').set(as(a)).send({ originalFilename: 'r', fileSizeBytes: 6 })).body.data;
     const denied = [

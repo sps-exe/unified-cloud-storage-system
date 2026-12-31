@@ -21,6 +21,8 @@ describe('share links and delete', () => {
     vi.spyOn(GoogleDriveService, 'downloadFileStream').mockImplementation(async () => Readable.from(Buffer.from('hello')));
 
     const { token } = (await request(app).post(`/api/files/${file.id}/share`).set(auth).expect(200)).body.data;
+    // Whoever holds the link can read what is inside it, so the owner's address must not be.
+    expect(Buffer.from(token.split('.')[1]!, 'base64url').toString()).not.toContain('@');
     const got = await request(app).get(`/api/files/shared/${token}?inline=true`).expect(200);
     expect(got.headers['content-disposition']).toMatch(/^attachment/);
     await request(app).get(`/api/files/${file.id}/download?token=${token}`).expect(401); // a share link is not a file token

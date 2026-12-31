@@ -26,6 +26,9 @@ interface StoredFile { size: number; tag?: string; name?: string; md5?: string; 
 interface OldFile { name: string; size: number; md5: string }
 interface SampleDrive { limit: number; otherUsed: number; plugged: boolean; files: Map<string, StoredFile>; old: Map<string, OldFile> }
 
+/** All pretend drives together, so a crowd of visitors cannot fill the server's disk. */
+const SAMPLE_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+
 // shortcut: kept in memory, so one server process only and a restart ends every sample; use a table if UCSS ever runs on several servers.
 const drives = new Map<string, SampleDrive>();
 
@@ -95,7 +98,8 @@ export function sampleDriveClient(token: string): drive_v3.Drive | undefined {
         const target = path.join(dirOf(id), fileId);
         await pipeline(media.body, fs.createWriteStream(target));
         const { size } = fs.statSync(target);
-        if (usedBy(d) + size > d.limit) {
+        const everyone = [...drives.values()].reduce((sum, other) => sum + usedBy(other) - other.otherUsed, 0);
+        if (usedBy(d) + size > d.limit || everyone + size > SAMPLE_MAX_TOTAL_BYTES) {
           fs.rmSync(target, { force: true });
           throw httpError(403, "The user's Drive storage quota has been exceeded.");
         }

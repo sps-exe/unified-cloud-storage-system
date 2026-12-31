@@ -30,8 +30,9 @@ services:
         sync: false
       - key: GOOGLE_CLIENT_SECRET
         sync: false
+      # Render puts two proxies behind Cloudflare. With less than 3, every visitor shares one rate limit.
       - key: TRUST_PROXY
-        value: 1
+        value: 3
       - key: ALLOW_REGISTRATION
         value: true
       - key: SAMPLE_MODE

@@ -30,20 +30,21 @@ export function verifyAccessToken(token: string): { id: string; email: string } 
   return { id: payload.sub, email: payload.email };
 }
 
+// Link tokens end up in URLs and in other people's hands, and anyone can read what is inside a token: ids only, no email.
 /** Token for <video>/<img>/download links: reads one file and outlives the 15 min login token, so long videos keep seeking. */
 export function signFileToken(user: { id: string; email: string }, fileId: string): string {
-  return jwt.sign({ sub: user.id, email: user.email, file: fileId }, env.JWT_ACCESS_SECRET, { expiresIn: '6h' });
+  return jwt.sign({ sub: user.id, file: fileId }, env.JWT_ACCESS_SECRET, { expiresIn: '6h' });
 }
 
 /** A link anyone can use to download one file. */
 export function signShareToken(user: { id: string; email: string }, fileId: string, madeAt: Date, seconds: number): string {
-  return jwt.sign({ sub: user.id, email: user.email, file: fileId, shared: madeAt.toISOString() }, env.JWT_ACCESS_SECRET, { expiresIn: seconds });
+  return jwt.sign({ sub: user.id, file: fileId, shared: madeAt.toISOString() }, env.JWT_ACCESS_SECRET, { expiresIn: seconds });
 }
 
 export function verifyShareToken(token: string) {
-  const { sub, email, file, shared } = jwt.verify(token, env.JWT_ACCESS_SECRET) as JwtPayload;
+  const { sub, file, shared } = jwt.verify(token, env.JWT_ACCESS_SECRET) as JwtPayload;
   if (!file || !shared) throw new UnauthorizedError('This link is not valid');
-  return { user: { id: sub, email }, fileId: file, madeAt: new Date(shared) };
+  return { user: { id: sub, email: '' }, fileId: file, madeAt: new Date(shared) };
 }
 
 // Extend Express Request to carry the authenticated user
@@ -70,7 +71,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction): v
     } else if (linkedFile && typeof req.query.token === 'string') {
       const payload = jwt.verify(req.query.token, env.JWT_ACCESS_SECRET) as JwtPayload;
       if (payload.shared || payload.file !== linkedFile) throw new UnauthorizedError('This link is not valid for this file');
-      req.user = { id: payload.sub, email: payload.email };
+      req.user = { id: payload.sub, email: '' };
     } else {
       throw new UnauthorizedError('Missing or malformed Authorization header');
     }
@@ -126,6 +127,9 @@ export function validateQuery<T>(schema: ZodType<T>) {
   };
 }
 
+/** A share link's address is its password, so it stays out of the log. */
+const logPath = (req: Request) => req.path.replace(/\/shared\/.+/, '/shared/[Redacted]');
+
 // ─── Error Handler ────────────────────────────────────────────────────────────
 
 /**
@@ -142,7 +146,7 @@ export function globalErrorHandler(
   if (error instanceof AppError) {
     // Known, expected errors
     logger.warn(
-      { statusCode: error.statusCode, code: error.code, path: req.path },
+      { statusCode: error.statusCode, code: error.code, path: logPath(req) },
       error.message,
     );
 
@@ -172,7 +176,7 @@ export function globalErrorHandler(
 
   // Unknown errors — log full details server-side, return generic message to client
   logger.error(
-    { error, path: req.path, method: req.method },
+    { error, path: logPath(req), method: req.method },
     'Unhandled error in request handler',
   );
 

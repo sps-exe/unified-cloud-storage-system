@@ -63,7 +63,7 @@ pnpm build && pnpm start          # http://localhost:4000
 | `APP_URL` | The public address of your server. Use https for anything that is not your own computer. |
 | `SAMPLE_MODE` | `true` lets visitors try pretend drives. Their files are limited to 25 MB each and deleted after 6 hours or a restart. |
 | `ALLOW_REGISTRATION` | `false` closes sign-up after you have your account. |
-| `TRUST_PROXY` | `1` when the server sits behind a proxy (Render, Railway, nginx). |
+| `TRUST_PROXY` | How many proxies stand in front of the server: `1` for nginx or Railway, `3` on Render. Too low and all visitors share one rate limit, too high and a visitor can fake their address. |
 | `MAX_UPLOAD_BYTES` | The biggest single file. 2 GB by default. |
 | `RECONCILE_INTERVAL_MINUTES` | How often the repair runs. 10 by default. |
 

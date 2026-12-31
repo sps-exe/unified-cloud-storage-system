@@ -22,6 +22,13 @@ export interface AllocationResult {
 }
 
 export class AllocationService {
+  /** Asked before a single byte is received: without a drive, an upload would only fill this server's disk. */
+  static async requireDrive(userId: string): Promise<void> {
+    if ((await prisma.driveAccount.count({ where: { userId, status: 'ACTIVE' } })) === 0) {
+      throw new AppError(409, 'NO_DRIVE_ACCOUNT', 'No Google Drive account is connected yet. Open Drives and connect one first.');
+    }
+  }
+
   /**
    * Allocates storage on the best available Google Drive account for a file upload.
    *

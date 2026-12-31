@@ -17,9 +17,7 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
   iv:authTag:ciphertext (hex-encoded)
   ```
 - Plaintext refresh tokens are deciphered strictly in-memory during transient Google Drive API calls and are permanently redacted from application logs via Pino redact filters:
-  ```typescript
-  redact: ['req.headers.authorization', 'req.headers.cookie']
-  ```
+  Login headers, cookies, link tokens and share-link addresses are left out of the logs.
 
 ### 2. OAuth 2.0 Scope
 - Connecting asks only for `drive.file`: the files UCSS itself creates.
@@ -44,8 +42,36 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
 ### 5. Uploaded files cannot run scripts
 - File contents are served with `Content-Security-Policy: sandbox` and `nosniff`, so an uploaded web page opened by its link cannot use the viewer's login.
 
-### 6. Sample mode
-- Off unless `SAMPLE_MODE=true`. Sample users have no password, cannot connect a real Google account, may upload 25 MB per file, and are deleted after 6 hours or at a restart. At most 40 exist at once.
+### 6. Limits against flooding
+- Sign-in: 30 tries per 15 minutes per visitor. Mounted drive: 60 wrong passwords per 15 minutes. Set `TRUST_PROXY` to the real number of proxies, or the limits count the proxy instead of the visitor.
+- No upload is accepted before a drive is connected, and an upload form may carry only a few small fields.
+
+### 7. Sample mode
+- Off unless `SAMPLE_MODE=true`. Sample users have no password, cannot connect a real Google account, may upload 25 MB per file, and are deleted after 6 hours or at a restart. At most 40 exist at once, and their files together stay under 500 MB.
+
+---
+
+## 🧭 If someone has read all the code
+
+This repository is public, so assume an attacker knows every line. Nothing here is protected by being hidden. What protects a running server is what is **not** in the code:
+
+| Secret | Where it lives | If it leaks |
+| :--- | :--- | :--- |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | server environment | Anyone can sign in as anyone. Set new values: every session and share link dies. |
+| `TOKEN_ENCRYPTION_KEY` | server environment | Opens the stored Drive keys, if the database leaked too. Set a new one: everyone connects their drives again. |
+| `GOOGLE_CLIENT_SECRET` | server environment | Reset it in Google Cloud Console. |
+| `DATABASE_URL` | server environment | Shows emails and file names; passwords are bcrypt hashes and Drive keys are encrypted. Reset the database password. |
+
+**The real targets are the accounts that hold these:** the hosting dashboard, GitHub, Google and the database host. Turn on two-step sign-in on all four. Anyone inside the hosting account has every secret at once.
+
+**If you think you were broken into**
+1. Suspend the service.
+2. At [myaccount.google.com/permissions](https://myaccount.google.com/permissions), remove UCSS for every connected Google account. This ends its Drive access even if the keys were copied.
+3. Set new values for all the secrets above, then deploy.
+
+**If UCSS itself dies, your files do not.** They are ordinary files in the `_UCSS_ROOT_` folder of each Google Drive.
+
+**Known limits:** share links work for anyone who has them until they expire or you stop sharing. Anyone can try sample mode. With `ALLOW_REGISTRATION=true` strangers can create logins; set it to `false` once yours exists. Sign-in limits are per visitor, not per account, so a guesser with many addresses is slowed only by the password rules.
 
 ---
 
@@ -62,8 +88,7 @@ Security and zero-leakage token hygiene are core architectural pillars of the Un
 
 If you discover a security vulnerability within UCSS, **do not open a public GitHub issue**.
 
-Please report security vulnerabilities directly to:
-**shaurya@ucss.dev** (or via private GitHub Vulnerability Reporting)
+Report it through GitHub: the repository's **Security** tab, then **Report a vulnerability**.
 
 ### What to Include in Your Report
 1. Description of the vulnerability and its potential impact.

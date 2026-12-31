@@ -55,13 +55,12 @@ healthRouter.get('/ready', async (_req: Request, res: Response) => {
         timestamp: new Date().toISOString(),
       },
     });
-  } catch (err) {
+  } catch {
     res.status(503).json({
       ok: false,
       error: {
         code: 'NOT_READY',
         message: 'Database connection failed',
-        details: err instanceof Error ? err.message : String(err),
       },
     });
   }

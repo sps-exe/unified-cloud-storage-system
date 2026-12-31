@@ -43,7 +43,8 @@ const tooLarge = (req: Request) =>
   new AppError(413, 'FILE_TOO_LARGE', `This file is bigger than the ${Math.floor(uploadLimit(req) / 1024 ** 2)} MB limit ${isSampleEmail(req.user!.email) ? 'of sample mode' : 'of this server'}.`);
 
 function handleMultipart(req: Request, res: Response, next: NextFunction) {
-  multer({ storage, limits: { fileSize: uploadLimit(req) } }).single('file')(req, res, async (err) => {
+  // Without these caps one request with endless form fields fills the server's memory.
+  multer({ storage, limits: { fileSize: uploadLimit(req), files: 1, fields: 8, parts: 9, fieldSize: 16 * 1024 } }).single('file')(req, res, async (err) => {
     if (err) {
       // The reservation ids are sent before the file, so a cut-off upload can give its space back right away.
       await UploadService.cancelReservation(req.user!.id, req.body?.fileId, 'Upload was cut off').catch(() => undefined);
@@ -147,7 +148,11 @@ filesRouter.post('/initiate-upload', requireAuth, validateBody(initiateUploadSch
  * streams bytes to target Google Drive account, records SHA-256 checksum, and atomically
  * commits quota usage.
  */
-filesRouter.post('/upload', requireAuth, handleMultipart, async (req: Request, res: Response, next: NextFunction) => {
+const requireDrive = (req: Request, _res: Response, next: NextFunction) => {
+  AllocationService.requireDrive(req.user!.id).then(() => next(), next);
+};
+
+filesRouter.post('/upload', requireAuth, requireDrive, handleMultipart, async (req: Request, res: Response, next: NextFunction) => {
   const file = req.file;
   try {
     if (!file) throw new ValidationError('Missing file payload in "file" form field');
